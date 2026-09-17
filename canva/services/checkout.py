@@ -653,10 +653,11 @@ class CanvaCheckoutService:
                 return {"status": "FAILED", "reason": err_msg}
 
             finally:
-                if not self.headless and BROWSER_PAUSE_SECONDS > 0:
-                    await notify(f"⏸️ Menahan browser tetap terbuka selama {BROWSER_PAUSE_SECONDS}s agar Anda dapat memeriksa layar/hasil...", status="INFO")
+                pause_sec = BROWSER_PAUSE_SECONDS if BROWSER_PAUSE_SECONDS > 0 else 15
+                if not self.headless and pause_sec > 0:
+                    await notify(f"⏸️ Menahan browser tetap terbuka selama {pause_sec}s agar Anda dapat memeriksa layar/hasil...", status="INFO")
                     try:
-                        await asyncio.sleep(BROWSER_PAUSE_SECONDS)
+                        await asyncio.sleep(pause_sec)
                     except Exception:
                         pass
                 try:
@@ -668,7 +669,10 @@ class CanvaCheckoutService:
                     pass
                 if proc:
                     try:
-                        proc.kill()
+                        if os.name == "nt":
+                            subprocess.run(f"taskkill /pid {proc.pid} /f /t", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        else:
+                            proc.kill()
                     except Exception:
                         pass
                 try:
@@ -777,10 +781,11 @@ class CanvaCheckoutService:
                 await notify(f"Gagal Autopay DANA: {e}", status="ERROR")
                 return False
             finally:
-                if BROWSER_PAUSE_SECONDS > 0:
-                    await notify(f"⏸️ Menahan browser tetap terbuka selama {BROWSER_PAUSE_SECONDS}s agar Anda dapat memeriksa layar/hasil...", status="INFO")
+                pause_sec = BROWSER_PAUSE_SECONDS if BROWSER_PAUSE_SECONDS > 0 else 15
+                if pause_sec > 0:
+                    await notify(f"⏸️ Menahan browser tetap terbuka selama {pause_sec}s agar Anda dapat memeriksa layar/hasil...", status="INFO")
                     try:
-                        await asyncio.sleep(BROWSER_PAUSE_SECONDS)
+                        await asyncio.sleep(pause_sec)
                     except Exception:
                         pass
                 try:
@@ -792,7 +797,10 @@ class CanvaCheckoutService:
                     pass
                 if proc:
                     try:
-                        proc.kill()
+                        if os.name == "nt":
+                            subprocess.run(f"taskkill /pid {proc.pid} /f /t", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        else:
+                            proc.kill()
                     except Exception:
                         pass
                 try:
@@ -1195,7 +1203,7 @@ class CanvaCheckoutService:
         except Exception as ex_pin:
             await notify_cb(f"Note PIN setup: {ex_pin}")
 
-        await notify_cb("Autopay DANA selesai! Memeriksa konfirmasi pembayaran...")
+        await notify_cb("🎉 Autopay DANA selesai! Memeriksa konfirmasi pembayaran...")
         await asyncio.sleep(3)
         return True
 

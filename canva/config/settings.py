@@ -49,7 +49,7 @@ TIMEOUT = int(os.getenv("TIMEOUT", "180000"))
 SLOW_MO = int(os.getenv("SLOW_MO", "80"))
 PROXY = os.getenv("PROXY", "")
 BLOCK_MEDIA = os.getenv("BLOCK_MEDIA", "false").lower() == "true"
-BROWSER_PAUSE_SECONDS = int(os.getenv("BROWSER_PAUSE_SECONDS", "60"))
+BROWSER_PAUSE_SECONDS = int(os.getenv("BROWSER_PAUSE_SECONDS", "15"))
 
 def get_effective_timeout(multiplier: float = 1.0) -> int:
     return int(TIMEOUT * multiplier)
