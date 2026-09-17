@@ -1797,27 +1797,41 @@ class CheckoutService:
 
                     resend_clicked = False
                     start_wait = time.time()
-                    while time.time() - start_wait < 90:
+                    while time.time() - start_wait < 95:
+                        elapsed = time.time() - start_wait
                         btn_resend = page.locator('.risk-otp-footer button.btn-resend, button.btn-resend').first
                         try:
                             if await btn_resend.is_visible(timeout=500):
                                 txt = (await btn_resend.text_content() or "").strip()
-                                # Tombol sedang hitung mundur jika ada angka di dalam kurung (misal: RESEND (59))
-                                is_counting = bool(re.search(r'\(\d+\)|\d+', txt))
-                                if not is_counting:
-                                    await notify_cb(f"🔘 Cooldown 60s selesai (Tombol: '{txt}')! Mengklik RESEND VIA SMS...")
-                                    await btn_resend.click(force=True, timeout=3000)
-                                    resend_clicked = True
-                                    break
-                                elif "RESEND VIA SMS" in txt.upper() or "KIRIM VIA SMS" in txt.upper() or "KIRIM LEWAT SMS" in txt.upper():
-                                    await notify_cb(f"🔘 Tombol RESEND VIA SMS terdeteksi ('{txt}')! Mengklik...")
+                                numbers = re.findall(r'\d+', txt)
+                                is_counting = len(numbers) > 0 and any(int(n) > 0 for n in numbers)
+
+                                # Log countdown setiap kelipatan ~10 detik
+                                if is_counting and int(elapsed) % 10 == 0:
+                                    await notify_cb(f"⏳ Cooldown OTP WA aktif: tersisa {numbers[0]}s ({int(elapsed)}s berjalan)...")
+
+                                # KUNCI ANTI-RACE CONDITION:
+                                # DANA WA cooldown SELALU 60 detik. Kita WAJIB menunggu minimal 55 detik
+                                # sebelum mengizinkan klik tombol resend. Ini mencegah tombol statis di detik ke-0 memicu race condition!
+                                if elapsed >= 55 and not is_counting:
+                                    await notify_cb(f"🔘 Cooldown 60s selesai ({int(elapsed)}s berlalu, Tombol: '{txt}')! Mengklik RESEND VIA SMS...")
                                     await btn_resend.click(force=True, timeout=3000)
                                     resend_clicked = True
                                     break
                         except Exception:
                             pass
-
                         await asyncio.sleep(2)
+
+                    # Pengaman jika waktu sudah lewat 55s tapi belum sempat keklik
+                    if not resend_clicked and (time.time() - start_wait >= 55):
+                        try:
+                            btn_resend = page.locator('.risk-otp-footer button.btn-resend, button.btn-resend').first
+                            if await btn_resend.is_visible(timeout=1000):
+                                await notify_cb("🔘 Memaksa klik tombol RESEND VIA SMS setelah cooldown 60s...")
+                                await btn_resend.click(force=True, timeout=3000)
+                                resend_clicked = True
+                        except Exception:
+                            pass
 
                     if resend_clicked:
                         await asyncio.sleep(2)
