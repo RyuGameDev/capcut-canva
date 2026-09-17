@@ -1,0 +1,5 @@
+# Masukkan daftar email di sini (1 email per baris)
+# Jika menggunakan Mailback ryudev.site, Anda bisa mengosongkan file ini dan sistem dapat membuat email otomatis
+# Contoh:
+# user1@ryudev.site
+# user2@ryudev.site

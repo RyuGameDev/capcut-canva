@@ -1,0 +1,42 @@
+# Environment variables & secrets
+.env
+*.env
+**/.env
+
+# Network Captures & Large Files
+*.har
+**/*.har
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+venv/
+env/
+ENV/
+*.egg-info/
+dist/
+build/
+
+# Output & Account Data (Amankan data akun pengguna)
+results/*.txt
+!results/.gitkeep
+data/*.txt
+!data/.gitkeep
+canva/results/*.txt
+!canva/results/.gitkeep
+canva/data/linkcashier.txt
+
+# Playwright & Browsers
+.cache/
+test-results/
+playwright-report/
+
+# IDE & Editor
+.vscode/
+.idea/
+*.sublime-workspace
+*.swp
+
