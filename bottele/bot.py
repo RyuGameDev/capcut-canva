@@ -184,7 +184,7 @@ def main():
     print(f"{Fore.GREEN}{Style.BRIGHT}[✓] Bot Telegram sedang berjalan (Polling Mode)...{Style.RESET_ALL}")
     print(f"{Fore.LIGHTBLACK_EX}Tekan Ctrl+C untuk menghentikan bot.\n{Style.RESET_ALL}")
 
-    app.run_polling(drop_pending_updates=True, bootstrap_retries=5)
+    app.run_polling(drop_pending_updates=True)
 
 if __name__ == "__main__":
     main()
