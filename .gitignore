@@ -27,7 +27,26 @@ data/*.txt
 !data/.gitkeep
 canva/results/*.txt
 !canva/results/.gitkeep
+canva/data/*.txt
+!canva/data/.gitkeep
 canva/data/linkcashier.txt
+alightmotion/data/*.txt
+!alightmotion/data/.gitkeep
+alightmotion/results/*.txt
+!alightmotion/results/.gitkeep
+bottele/results/
+!bottele/results/.gitkeep
+bottele/canva/results/*.txt
+!bottele/canva/results/.gitkeep
+bottele/canva/data/*.txt
+!bottele/canva/data/.gitkeep
+bottele/canva/click.txt
+bottele/canva/elemen.html
+
+# Debug artifacts
+**/debug/
+*.png
+*.html
 
 # Playwright & Browsers
 .cache/
@@ -39,4 +58,5 @@ playwright-report/
 .idea/
 *.sublime-workspace
 *.swp
+
 

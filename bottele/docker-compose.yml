@@ -1,0 +1,24 @@
+version: '3.8'
+
+services:
+  capcut-canva-bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: capcut-canva-bot
+    restart: unless-stopped
+    # shm_size penting untuk Google Chrome agar tidak crash kehabisan shared memory saat render web
+    shm_size: '2gb'
+    env_file:
+      - .env
+    environment:
+      - DISPLAY=:99
+      # Konfigurasi GOST: Sesuaikan alamat upstream server GOST Anda jika memakai tunnel
+      - GOST_ARGS=-L socks5://127.0.0.1:1091?udp=true -F socks5+ws://ryujin:ryujin@hp.ryudev.site:8080?udp=true
+      # Atau gunakan GOST_FORWARD:
+      # - GOST_FORWARD=socks5+ws://ryujin:ryujin@hp.ryudev.site:8080?udp=true
+    volumes:
+      # Persistensi data kredensial dan hasil output bot
+      - ./data:/app/data
+      - ./results:/app/results
+      - ./.env:/app/.env

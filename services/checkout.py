@@ -18,6 +18,7 @@ from playwright.async_api import (
     TimeoutError as PlaywrightTimeout,
 )
 
+import config.settings
 from config.settings import (
     TIMEOUT,
     SLOW_MO,
@@ -921,10 +922,11 @@ class CheckoutService:
             log(f"Harga Pro [idx 1]: '{actual_price}'", "INFO")
             if not actual_price:
                 raise Exception("Plan chooser tidak terbuka (idx 1 kosong).")
-            is_valid_pro = is_price_zero(actual_price) or any(pp in actual_price for pp in PRO_VALID_PRICES)
+            # Validasi ketat: Harga HARUS benar-benar 0 (Free / Trial Rp 0)
+            is_valid_pro = is_price_zero(actual_price)
             if not is_valid_pro:
-                raise Exception(f"HARGA PRO TIDAK SESUAI! Expected Free/0 ({PRO_VALID_PRICES}), dapat '{actual_price}'. Akun tidak memenuhi syarat promo.")
-            log(f"✓ Harga Pro valid: {actual_price}", "OK")
+                raise Exception(f"HARGA TIDAK SESUAI: Wajib Rp 0 / Gratis! Akun Anda terdeteksi berbayar '{actual_price}' dan tidak memenuhi syarat promo Trial 7D.")
+            log(f"✓ Harga Pro valid Rp 0: {actual_price}", "OK")
 
         elif plan in (PLAN_TEAMS_7SEAT, PLAN_TEAMS, "teams_7seat", "teams"):
             actual_price = all_prices_clean[3] if len(all_prices_clean) > 3 else ""
@@ -1239,10 +1241,11 @@ class CheckoutService:
             forget_ctx = await page.context.browser.new_context(
                 locale="en-US",
                 timezone_id="Asia/Jakarta",
-                user_agent=get_random_user_agent()
+                user_agent=get_random_user_agent(),
+                service_workers="block",
             )
             await apply_browser_stealth(forget_ctx)
-            await apply_media_blocking(forget_ctx, BLOCK_MEDIA)
+            await apply_media_blocking(forget_ctx, config.settings.BLOCK_MEDIA, config.settings.BLOCK_FONTS)
             forget_page = await forget_ctx.new_page()
 
             await forget_page.goto("https://www.capcut.com/forget-password", wait_until="domcontentloaded", timeout=TIMEOUT)
@@ -1343,15 +1346,17 @@ class CheckoutService:
         browser = None
         ctx = None
         page = None
+        ret_ok = False
+        ret_result = None
 
-        try:
-            proxy_cfg = get_proxy_config()
-            if proxy_cfg:
-                await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless}, Proxy={proxy_cfg.get('server')})...")
-            else:
-                await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless})...")
+        proxy_cfg = get_proxy_config()
+        if proxy_cfg:
+            await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless}, Proxy={proxy_cfg.get('server')})...")
+        else:
+            await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless})...")
 
-            async with async_playwright() as pw:
+        async with async_playwright() as pw:
+            try:
                 chrome_args = [
                     "--disable-blink-features=AutomationControlled",
                     "--no-sandbox",
@@ -1364,6 +1369,7 @@ class CheckoutService:
                     "headless": headless,
                     "slow_mo": SLOW_MO,
                     "args": chrome_args,
+                    "ignore_default_args": ["--enable-automation"],
                 }
                 if proxy_cfg:
                     launch_kwargs["proxy"] = proxy_cfg
@@ -1379,6 +1385,7 @@ class CheckoutService:
                     "user_agent": random_ua,
                     "locale": "en-US",
                     "timezone_id": "Asia/Jakarta",
+                    "service_workers": "block",
                 }
                 if proxy_cfg:
                     context_kwargs["proxy"] = proxy_cfg
@@ -1386,9 +1393,10 @@ class CheckoutService:
                 effective_timeout = get_effective_timeout(proxy_cfg)
                 ctx = await browser.new_context(**context_kwargs)
                 await apply_browser_stealth(ctx)
-                await apply_media_blocking(ctx, BLOCK_MEDIA, BLOCK_FONTS)
+                await apply_media_blocking(ctx, config.settings.BLOCK_MEDIA, config.settings.BLOCK_FONTS)
                 page = await ctx.new_page()
                 page.set_default_timeout(effective_timeout)
+                page.set_default_navigation_timeout(effective_timeout)
 
                 # ── STEP 1: Buka capcut.com/account-center/login ───────────────
                 await notify(f"🚀 Membuka capcut.com/account-center/login (Timeout={effective_timeout // 1000}s)...")
@@ -1399,7 +1407,7 @@ class CheckoutService:
                 # ── STEP 2: Klik Sign in ───────────────────────────────────────
                 await notify("🔘 Klik Sign in...")
                 sign_in = page.locator('button.lv-btn-primary:has-text("Sign in")').first
-                await sign_in.wait_for(state="visible", timeout=TIMEOUT)
+                await sign_in.wait_for(state="visible", timeout=effective_timeout)
                 await human_click(sign_in)
                 await asyncio.sleep(1.5)
 
@@ -1409,7 +1417,7 @@ class CheckoutService:
                     google_btn = page.locator(
                         'span.lv_new_third_part_sign_in_expand-label:has-text("Continue with Google")'
                     ).first
-                    await google_btn.wait_for(state="visible", timeout=TIMEOUT)
+                    await google_btn.wait_for(state="visible", timeout=effective_timeout)
                     await human_click(google_btn)
 
                 google_page = await popup_info.value
@@ -1421,7 +1429,7 @@ class CheckoutService:
                     try:
                         await page.wait_for_url(
                             lambda url: "account-center/login" not in url,
-                            timeout=6000
+                            timeout=15000
                         )
                     except Exception:
                         pass
@@ -1432,7 +1440,13 @@ class CheckoutService:
                 # ── STEP 6: Ke capcut.com/ ──────────────────────────────────────
                 await notify("🏠 Menuju dashboard utama CapCut...")
                 if "capcut.com" not in page.url or "account-center" in page.url:
-                    await page.goto("https://www.capcut.com/", timeout=TIMEOUT)
+                    try:
+                        await page.goto("https://www.capcut.com/", wait_until="domcontentloaded", timeout=effective_timeout)
+                    except Exception as ex_dash:
+                        if "capcut.com" in page.url and "account-center" not in page.url:
+                            log(f"Info: Goto CapCut dashboard dialihkan otomatis: {ex_dash}", "INFO")
+                        else:
+                            raise
                 await human_mouse_move(page)
                 await asyncio.sleep(2)
 
@@ -1454,35 +1468,44 @@ class CheckoutService:
                         log(f"Warning saat ganti email: {ex_ce}", "WARN")
 
                 await notify("🎉 URL Checkout Cashier Pipopay berhasil didapatkan!")
+                ret_ok = True
                 if new_email:
-                    return True, {"checkout_url": checkout_url, "new_email": new_email}
-                return True, checkout_url
+                    ret_result = {"checkout_url": checkout_url, "new_email": new_email}
+                else:
+                    ret_result = checkout_url
 
-        except Exception as e:
-            err_msg = str(e)
-            log(f"Checkout error [{email}]: {err_msg}", "ERROR")
-            return False, err_msg
-        finally:
-            if not headless and browser:
-                try:
-                    await asyncio.to_thread(
-                        input,
-                        f"\n{Fore.YELLOW}======================================================================{Style.RESET_ALL}\n"
-                        f"{Fore.YELLOW}[⏸️] Browser Chrome tetap terbuka untuk Anda inspeksi.{Style.RESET_ALL}\n"
-                        f"{Fore.CYAN}[»] Tekan ENTER di terminal ini untuk menutup browser dan melanjutkan...{Style.RESET_ALL} "
-                    )
-                except Exception:
-                    pass
-            if ctx:
-                try:
-                    await ctx.close()
-                except Exception:
-                    pass
-            if browser:
-                try:
-                    await browser.close()
-                except Exception:
-                    pass
+            except Exception as e:
+                err_msg = str(e)
+                log(f"Checkout error [{email}]: {err_msg}", "ERROR")
+                ret_ok = False
+                ret_result = err_msg
+            finally:
+                if not headless and browser:
+                    if os.environ.get("BOT_AUTO_CLOSE") == "1":
+                        log("[⏸️] Browser Chrome terbuka untuk inspeksi. Menutup otomatis dalam 15 detik...", "INFO")
+                        await asyncio.sleep(15)
+                    else:
+                        try:
+                            await asyncio.to_thread(
+                                input,
+                                f"\n{Fore.YELLOW}======================================================================{Style.RESET_ALL}\n"
+                                f"{Fore.YELLOW}[⏸️] Browser Chrome tetap terbuka untuk Anda inspeksi.{Style.RESET_ALL}\n"
+                                f"{Fore.CYAN}[»] Tekan ENTER di terminal ini untuk menutup browser dan melanjutkan...{Style.RESET_ALL} "
+                            )
+                        except Exception:
+                            pass
+                if ctx:
+                    try:
+                        await ctx.close()
+                    except Exception:
+                        pass
+                if browser:
+                    try:
+                        await browser.close()
+                    except Exception:
+                        pass
+
+        return ret_ok, ret_result
 
     async def link_email_only(
         self,
@@ -1506,15 +1529,17 @@ class CheckoutService:
         browser = None
         ctx = None
         page = None
+        ret_ok = False
+        ret_result = None
 
-        try:
-            proxy_cfg = get_proxy_config()
-            if proxy_cfg:
-                await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless}, Proxy={proxy_cfg.get('server')})...")
-            else:
-                await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless})...")
+        proxy_cfg = get_proxy_config()
+        if proxy_cfg:
+            await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless}, Proxy={proxy_cfg.get('server')})...")
+        else:
+            await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless})...")
 
-            async with async_playwright() as pw:
+        async with async_playwright() as pw:
+            try:
                 chrome_args = [
                     "--disable-blink-features=AutomationControlled",
                     "--no-sandbox",
@@ -1527,6 +1552,7 @@ class CheckoutService:
                     "headless": headless,
                     "slow_mo": SLOW_MO,
                     "args": chrome_args,
+                    "ignore_default_args": ["--enable-automation"],
                 }
                 if proxy_cfg:
                     launch_kwargs["proxy"] = proxy_cfg
@@ -1542,6 +1568,7 @@ class CheckoutService:
                     "user_agent": random_ua,
                     "locale": "en-US",
                     "timezone_id": "Asia/Jakarta",
+                    "service_workers": "block",
                 }
                 if proxy_cfg:
                     context_kwargs["proxy"] = proxy_cfg
@@ -1549,9 +1576,10 @@ class CheckoutService:
                 effective_timeout = get_effective_timeout(proxy_cfg)
                 ctx = await browser.new_context(**context_kwargs)
                 await apply_browser_stealth(ctx)
-                await apply_media_blocking(ctx, BLOCK_MEDIA, BLOCK_FONTS)
+                await apply_media_blocking(ctx, config.settings.BLOCK_MEDIA, config.settings.BLOCK_FONTS)
                 page = await ctx.new_page()
                 page.set_default_timeout(effective_timeout)
+                page.set_default_navigation_timeout(effective_timeout)
 
                 # ── STEP 1: Buka capcut.com/account-center/login ───────────────
                 await notify(f"🚀 Membuka capcut.com/account-center/login (Timeout={effective_timeout // 1000}s)...")
@@ -1562,7 +1590,7 @@ class CheckoutService:
                 # ── STEP 2: Klik Sign in ───────────────────────────────────────
                 await notify("🔘 Klik Sign in...")
                 sign_in = page.locator('button.lv-btn-primary:has-text("Sign in")').first
-                await sign_in.wait_for(state="visible", timeout=TIMEOUT)
+                await sign_in.wait_for(state="visible", timeout=effective_timeout)
                 await human_click(sign_in)
                 await asyncio.sleep(1.5)
 
@@ -1572,7 +1600,7 @@ class CheckoutService:
                     google_btn = page.locator(
                         'span.lv_new_third_part_sign_in_expand-label:has-text("Continue with Google")'
                     ).first
-                    await google_btn.wait_for(state="visible", timeout=TIMEOUT)
+                    await google_btn.wait_for(state="visible", timeout=effective_timeout)
                     await human_click(google_btn)
 
                 google_page = await popup_info.value
@@ -1584,7 +1612,7 @@ class CheckoutService:
                     try:
                         await page.wait_for_url(
                             lambda url: "account-center/login" not in url,
-                            timeout=6000
+                            timeout=15000
                         )
                     except Exception:
                         pass
@@ -1595,7 +1623,13 @@ class CheckoutService:
                 # ── STEP 6: Ke capcut.com/ ──────────────────────────────────────
                 await notify("🏠 Menuju dashboard utama CapCut...")
                 if "capcut.com" not in page.url or "account-center" in page.url:
-                    await page.goto("https://www.capcut.com/", timeout=TIMEOUT)
+                    try:
+                        await page.goto("https://www.capcut.com/", wait_until="domcontentloaded", timeout=effective_timeout)
+                    except Exception as ex_dash:
+                        if "capcut.com" in page.url and "account-center" not in page.url:
+                            log(f"Info: Goto CapCut dashboard dialihkan otomatis: {ex_dash}", "INFO")
+                        else:
+                            raise
                 await human_mouse_move(page)
                 await asyncio.sleep(2)
 
@@ -1607,41 +1641,49 @@ class CheckoutService:
                 )
 
                 if not new_email:
-                    return False, "Gagal menautkan email baru pada akun CapCut."
-
-                await notify(f"✅ Email baru berhasil ditautkan: {new_email}")
-
-                # ── STEP 8: Reset / Set Password Baru CapCut ─────────────────────
-                new_password = await self._reset_capcut_password(
-                    page, new_email, notify, custom_new_password=custom_new_password
-                )
-                return True, {"new_email": new_email, "new_password": new_password or "(tidak diubah/hanya email ditautkan)"}
-
-        except Exception as e:
-            err_msg = str(e)
-            log(f"Link email error [{email}]: {err_msg}", "ERROR")
-            return False, err_msg
-        finally:
-            if not headless and browser:
-                try:
-                    await asyncio.to_thread(
-                        input,
-                        f"\n{Fore.YELLOW}======================================================================{Style.RESET_ALL}\n"
-                        f"{Fore.YELLOW}[⏸️] Browser Chrome tetap terbuka untuk Anda inspeksi.{Style.RESET_ALL}\n"
-                        f"{Fore.CYAN}[»] Tekan ENTER di terminal ini untuk menutup browser dan melanjutkan...{Style.RESET_ALL} "
+                    ret_ok = False
+                    ret_result = "Gagal menautkan email baru pada akun CapCut."
+                else:
+                    await notify(f"✅ Email baru berhasil ditautkan: {new_email}")
+                    # ── STEP 8: Reset / Set Password Baru CapCut ─────────────────────
+                    new_password = await self._reset_capcut_password(
+                        page, new_email, notify, custom_new_password=custom_new_password
                     )
-                except Exception:
-                    pass
-            if ctx:
-                try:
-                    await ctx.close()
-                except Exception:
-                    pass
-            if browser:
-                try:
-                    await browser.close()
-                except Exception:
-                    pass
+                    ret_ok = True
+                    ret_result = {"new_email": new_email, "new_password": new_password or "(tidak diubah/hanya email ditautkan)"}
+
+            except Exception as e:
+                err_msg = str(e)
+                log(f"Link email error [{email}]: {err_msg}", "ERROR")
+                ret_ok = False
+                ret_result = err_msg
+            finally:
+                if not headless and browser:
+                    if os.environ.get("BOT_AUTO_CLOSE") == "1":
+                        log("[⏸️] Browser Chrome terbuka untuk inspeksi. Menutup otomatis dalam 15 detik...", "INFO")
+                        await asyncio.sleep(15)
+                    else:
+                        try:
+                            await asyncio.to_thread(
+                                input,
+                                f"\n{Fore.YELLOW}======================================================================{Style.RESET_ALL}\n"
+                                f"{Fore.YELLOW}[⏸️] Browser Chrome tetap terbuka untuk Anda inspeksi.{Style.RESET_ALL}\n"
+                                f"{Fore.CYAN}[»] Tekan ENTER di terminal ini untuk menutup browser dan melanjutkan...{Style.RESET_ALL} "
+                            )
+                        except Exception:
+                            pass
+                if ctx:
+                    try:
+                        await ctx.close()
+                    except Exception:
+                        pass
+                if browser:
+                    try:
+                        await browser.close()
+                    except Exception:
+                        pass
+
+        return ret_ok, ret_result
 
 
     async def _execute_dana_steps(self, page: Page, notify_cb: Callable[[str], Awaitable[None]]) -> bool:
@@ -2115,10 +2157,14 @@ class CheckoutService:
         checkout_url: str,
         notify_cb: Callable[[str], Awaitable[None]],
         headless: bool = False,
+        pause_on_finish: bool = False,
+        use_proxy: bool = False,
     ) -> bool:
-        """Membuka REAL GOOGLE CHROME via CDP terpisah khusus untuk checkout DANA (100% persis bot.js)."""
-        await notify_cb("🌐 Membuka Real Google Chrome via CDP khusus DANA...")
-        proxy_cfg = get_proxy_config()
+        """Membuka REAL GOOGLE CHROME via CDP terpisah khusus untuk checkout DANA (100% persis bot.js).
+        PENTING: DANA WAF mendeteksi dan memblokir proxy. Browser DANA WAJIB menggunakan koneksi langsung (DIRECT).
+        """
+        await notify_cb("🌐 Membuka Real Google Chrome via CDP khusus DANA (Direct / Tanpa Proxy)...")
+        proxy_cfg = get_proxy_config() if use_proxy else None
         effective_timeout = get_effective_timeout(proxy_cfg)
 
         debug_port = random.randint(9222, 10222)
@@ -2184,6 +2230,7 @@ class CheckoutService:
                         "headless": False,
                         "slow_mo": SLOW_MO,
                         "args": chrome_args,
+                        "ignore_default_args": ["--enable-automation"],
                     }
                     if proxy_cfg:
                         launch_kwargs["proxy"] = proxy_cfg
@@ -2200,9 +2247,12 @@ class CheckoutService:
                     Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
                     Object.defineProperty(navigator, 'languages', { get: () => ['id-ID', 'id', 'en-US', 'en'] });
                 }""")
+                await apply_media_blocking(ctx2, config.settings.BLOCK_MEDIA, config.settings.BLOCK_FONTS)
 
                 page2 = ctx2.pages[0] if ctx2.pages else await ctx2.new_page()
                 page2.set_default_timeout(effective_timeout)
+                res = False
+                redirected_to_dana = False
 
                 # 1. Buka checkout_url di standalone browser
                 await notify_cb(f"🚀 [Browser DANA] Membuka Cashier Pipopay: {checkout_url}...")
@@ -2211,40 +2261,54 @@ class CheckoutService:
                 except Exception:
                     pass
                 await human_mouse_move(page2)
-                await asyncio.sleep(2)
 
-                # 2. Pilih DANA
+                # 2. Tunggu Kasir Pipopay selesai memuat & render metode pembayaran (Cold Start tolerance)
+                await notify_cb("⏳ [Browser DANA] Menunggu halaman kasir Pipopay selesai dimuat...")
+                dana_loc = None
+                start_wait_pipo = time.time()
+                while time.time() - start_wait_pipo < 25:
+                    for sel in [
+                        'div[role="button"].pipo-card:has(img[src*="ewallet_dana"])',
+                        'div[role="button"].pipo-card:has-text("DANA")',
+                        'div.ds-common-elements-payment-method-list:has-text("DANA")',
+                        'div.pipo-list-item-selection-meta-headline:has-text("DANA")',
+                        'img[src*="ewallet_dana"]',
+                        'p:has-text("DANA")',
+                        'span:text-is("DANA")',
+                    ]:
+                        try:
+                            el = page2.locator(sel).first
+                            if await el.is_visible(timeout=800):
+                                dana_loc = el
+                                break
+                        except Exception:
+                            pass
+                    if dana_loc:
+                        break
+                    await asyncio.sleep(1.0)
+
+                # 3. Pilih DANA
                 await notify_cb("🎯 [Browser DANA] Memilih metode pembayaran DANA...")
                 dana_selected = False
-                dana_selectors = [
-                    'div[role="button"].pipo-card:has(img[src*="ewallet_dana"])',
-                    'div[role="button"].pipo-card:has-text("DANA")',
-                    'div.ds-common-elements-payment-method-list:has-text("DANA")',
-                    'div.pipo-list-item-selection-meta-headline:has-text("DANA")',
-                    'img[src*="ewallet_dana"]',
-                    'div:has-text("DANA")',
-                    'span:has-text("DANA")',
-                ]
-                for sel in dana_selectors:
+                if dana_loc:
                     try:
-                        el = page2.locator(sel).first
-                        if await el.is_visible(timeout=1500):
-                            if await human_click(el, force=True):
-                                dana_selected = True
-                                await notify_cb("✅ [Browser DANA] Metode pembayaran DANA berhasil dipilih!")
-                                await asyncio.sleep(1)
-                                break
+                        if await human_click(dana_loc, force=True):
+                            dana_selected = True
+                            await notify_cb("✅ [Browser DANA] Metode pembayaran DANA berhasil dipilih!")
+                            await asyncio.sleep(1.5)
                     except Exception:
                         pass
 
                 if not dana_selected:
                     try:
                         js_selected = await page2.evaluate('''() => {
-                            const cards = document.querySelectorAll('div[role="button"].pipo-card, div.ds-common-elements-payment-method-list, div.pipo-list-item-selection-meta');
+                            const cards = Array.from(document.querySelectorAll('div[role="button"], .pipo-card, .ds-common-elements-payment-method-list, .pipo-list-item-selection-meta, [data-qa-id*="dana"], label'));
                             for (const c of cards) {
-                                if ((c.innerText || '').includes('DANA') || (c.innerHTML || '').includes('ewallet_dana')) {
-                                    const target = c.closest('[role="button"]') || c;
-                                    target.click();
+                                const txt = (c.innerText || '').toUpperCase();
+                                const html = (c.innerHTML || '').toLowerCase();
+                                if (txt.includes('DANA') || html.includes('ewallet_dana')) {
+                                    const btn = c.closest('[role="button"]') || c;
+                                    btn.click();
                                     return true;
                                 }
                             }
@@ -2252,38 +2316,52 @@ class CheckoutService:
                         }''')
                         if js_selected:
                             dana_selected = True
-                            await notify_cb("✅ [Browser DANA] Metode DANA dipilih via JS!")
-                            await asyncio.sleep(1)
+                            await notify_cb("✅ [Browser DANA] Metode DANA dipilih via JS fallback!")
+                            await asyncio.sleep(1.5)
                     except Exception:
                         pass
 
-                # 3. Klik Bayar / Pay / Start Free Trial
-                await notify_cb("💳 [Browser DANA] Mengklik tombol Bayar / Start Free Trial...")
-                pay_selectors = [
-                    'button:has-text("Start free trial")',
-                    'button:has-text("Start Free Trial")',
-                    'button:has-text("Mulai uji coba gratis")',
-                    'button.pay-button',
-                    '.element-pay-button-wrapper button',
-                    'button:has-text("Pay")',
-                    'button:has-text("Bayar")',
-                    'button:has-text("Lanjutkan")',
-                    'button:has-text("Confirm")',
-                    'button:has-text("Continue")',
-                    'button[type="submit"]',
-                ]
+                # 4. Klik Bayar / Pay / Start Free Trial (Tunggu tombol aktif / tidak disabled)
+                await notify_cb("💳 [Browser DANA] Menunggu dan mengklik tombol Bayar / Start Free Trial...")
                 pay_clicked = False
-                for p_sel in pay_selectors:
-                    try:
-                        p_btn = page2.locator(p_sel).first
-                        if await p_btn.is_visible(timeout=2000):
-                            if await human_click(p_btn, force=True):
-                                pay_clicked = True
-                                await notify_cb("🔘 [Browser DANA] Tombol Bayar / Start Free Trial berhasil diklik!")
-                                await asyncio.sleep(2)
-                                break
-                    except Exception:
-                        pass
+                start_wait_pay = time.time()
+                while time.time() - start_wait_pay < 15:
+                    for p_sel in [
+                        'button:has-text("Start free trial")',
+                        'button:has-text("Start Free Trial")',
+                        'button:has-text("Mulai uji coba gratis")',
+                        'button.pay-button',
+                        '.element-pay-button-wrapper button',
+                        'button:has-text("Pay")',
+                        'button:has-text("Bayar")',
+                        'button:has-text("Lanjutkan")',
+                        'button:has-text("Confirm")',
+                        'button:has-text("Continue")',
+                        'button[type="submit"]',
+                    ]:
+                        try:
+                            p_btn = page2.locator(p_sel).first
+                            if await p_btn.is_visible(timeout=800):
+                                is_dis = await p_btn.is_disabled()
+                                if not is_dis:
+                                    if await human_click(p_btn, force=True):
+                                        pay_clicked = True
+                                        await notify_cb("🔘 [Browser DANA] Tombol Bayar / Start Free Trial berhasil diklik!")
+                                        await asyncio.sleep(2)
+                                        break
+                                else:
+                                    # Jika masih disabled, coba klik ulang opsi DANA
+                                    if dana_loc:
+                                        try:
+                                            await dana_loc.click(force=True)
+                                            await asyncio.sleep(0.5)
+                                        except Exception:
+                                            pass
+                        except Exception:
+                            pass
+                    if pay_clicked:
+                        break
+                    await asyncio.sleep(1.0)
 
                 if not pay_clicked:
                     try:
@@ -2302,6 +2380,7 @@ class CheckoutService:
                             return false;
                         }''')
                         if js_paid:
+                            pay_clicked = True
                             await notify_cb("🔘 [Browser DANA] Tombol Bayar diklik via JS!")
                             await asyncio.sleep(2)
                     except Exception:
@@ -2342,6 +2421,20 @@ class CheckoutService:
                 res = await self._execute_dana_steps(page2, notify_cb)
                 return res
             finally:
+                if pause_on_finish and not headless and (browser2 or proc):
+                    if os.environ.get("BOT_AUTO_CLOSE") == "1":
+                        log("[⏸️] Browser DANA terbuka untuk inspeksi. Menutup otomatis dalam 15 detik...", "INFO")
+                        await asyncio.sleep(15)
+                    else:
+                        try:
+                            await asyncio.to_thread(
+                                input,
+                                f"\n{Fore.YELLOW}======================================================================{Style.RESET_ALL}\n"
+                                f"{Fore.YELLOW}[⏸️] Browser DANA tetap terbuka untuk Anda inspeksi.{Style.RESET_ALL}\n"
+                                f"{Fore.CYAN}[»] Tekan ENTER di terminal ini untuk menutup browser dan melanjutkan...{Style.RESET_ALL} "
+                            )
+                        except Exception:
+                            pass
                 if browser2:
                     try:
                         await browser2.close()
@@ -2378,6 +2471,8 @@ class CheckoutService:
                 checkout_url=cashier_url,
                 notify_cb=notify,
                 headless=headless,
+                pause_on_finish=True,
+                use_proxy=False,
             )
             if ok:
                 return True, "Autopay DANA Berhasil"
@@ -2411,15 +2506,17 @@ class CheckoutService:
         checkout_url = ""
         new_email = None
         new_password = None
+        ret_ok = False
+        ret_result = None
 
-        try:
-            proxy_cfg = get_proxy_config()
-            if proxy_cfg:
-                await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless}, Proxy={proxy_cfg.get('server')})...")
-            else:
-                await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless})...")
+        proxy_cfg = get_proxy_config()
+        if proxy_cfg:
+            await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless}, Proxy={proxy_cfg.get('server')})...")
+        else:
+            await notify(f"🌐 Menginisialisasi Google Chrome (Headless={headless})...")
 
-            async with async_playwright() as pw:
+        async with async_playwright() as pw:
+            try:
                 chrome_args = [
                     "--disable-blink-features=AutomationControlled",
                     "--no-sandbox",
@@ -2432,6 +2529,7 @@ class CheckoutService:
                     "headless": headless,
                     "slow_mo": SLOW_MO,
                     "args": chrome_args,
+                    "ignore_default_args": ["--enable-automation"],
                 }
                 if proxy_cfg:
                     launch_kwargs["proxy"] = proxy_cfg
@@ -2447,6 +2545,7 @@ class CheckoutService:
                     "user_agent": random_ua,
                     "locale": "en-US",
                     "timezone_id": "Asia/Jakarta",
+                    "service_workers": "block",
                 }
                 if proxy_cfg:
                     context_kwargs["proxy"] = proxy_cfg
@@ -2454,9 +2553,10 @@ class CheckoutService:
                 effective_timeout = get_effective_timeout(proxy_cfg)
                 ctx = await browser.new_context(**context_kwargs)
                 await apply_browser_stealth(ctx)
-                await apply_media_blocking(ctx, BLOCK_MEDIA, BLOCK_FONTS)
+                await apply_media_blocking(ctx, config.settings.BLOCK_MEDIA, config.settings.BLOCK_FONTS)
                 page = await ctx.new_page()
                 page.set_default_timeout(effective_timeout)
+                page.set_default_navigation_timeout(effective_timeout)
 
                 # ── STEP 1: Buka capcut.com/account-center/login ───────────────
                 await notify(f"🚀 Membuka capcut.com/account-center/login (Timeout={effective_timeout // 1000}s)...")
@@ -2490,7 +2590,13 @@ class CheckoutService:
                     await self._handle_birthday(page, ctx, notify, email)
 
                 if "capcut.com" not in page.url or "account-center" in page.url:
-                    await page.goto("https://www.capcut.com/", timeout=effective_timeout)
+                    try:
+                        await page.goto("https://www.capcut.com/", wait_until="domcontentloaded", timeout=effective_timeout)
+                    except Exception as ex_dash:
+                        if "capcut.com" in page.url and "account-center" not in page.url:
+                            log(f"Info: Goto CapCut dashboard dialihkan otomatis: {ex_dash}", "INFO")
+                        else:
+                            raise
                 await human_mouse_move(page)
                 await asyncio.sleep(2)
 
@@ -2507,6 +2613,8 @@ class CheckoutService:
                             checkout_url=checkout_url,
                             notify_cb=notify,
                             headless=False,
+                            pause_on_finish=False,
+                            use_proxy=False,
                         )
                     except Exception as err_bg:
                         await notify(f"⚠️ Note standalone DANA browser: {err_bg}")
@@ -2543,35 +2651,45 @@ class CheckoutService:
                 else:
                     await notify("🎉 Get Link + Autopay DANA & Change Email berhasil diselesaikan!")
 
-                return True, {"checkout_url": checkout_url, "new_email": new_email, "new_password": new_password, "autopay": autopay_success}
+                ret_ok = True
+                ret_result = {"checkout_url": checkout_url, "new_email": new_email, "new_password": new_password, "autopay": autopay_success}
 
-        except Exception as e:
-            err_msg = str(e)
-            log(f"Autopay error [{email}]: {err_msg}", "ERROR")
-            if checkout_url:
-                return True, {"checkout_url": checkout_url, "new_email": new_email, "new_password": new_password, "autopay": False}
-            return False, err_msg
-        finally:
-            if not headless and browser:
-                try:
-                    await asyncio.to_thread(
-                        input,
-                        f"\n{Fore.YELLOW}======================================================================{Style.RESET_ALL}\n"
-                        f"{Fore.YELLOW}[⏸️] Browser Chrome tetap terbuka untuk Anda inspeksi.{Style.RESET_ALL}\n"
-                        f"{Fore.CYAN}[»] Tekan ENTER di terminal ini untuk menutup browser dan melanjutkan...{Style.RESET_ALL} "
-                    )
-                except Exception:
-                    pass
-            if ctx:
-                try:
-                    await ctx.close()
-                except Exception:
-                    pass
-            if browser:
-                try:
-                    await browser.close()
-                except Exception:
-                    pass
+            except Exception as e:
+                err_msg = str(e)
+                log(f"Autopay error [{email}]: {err_msg}", "ERROR")
+                if checkout_url:
+                    ret_ok = True
+                    ret_result = {"checkout_url": checkout_url, "new_email": new_email, "new_password": new_password, "autopay": False}
+                else:
+                    ret_ok = False
+                    ret_result = err_msg
+            finally:
+                if not headless and browser:
+                    if os.environ.get("BOT_AUTO_CLOSE") == "1":
+                        log("[⏸️] Browser Chrome terbuka untuk inspeksi. Menutup otomatis dalam 15 detik...", "INFO")
+                        await asyncio.sleep(15)
+                    else:
+                        try:
+                            await asyncio.to_thread(
+                                input,
+                                f"\n{Fore.YELLOW}======================================================================{Style.RESET_ALL}\n"
+                                f"{Fore.YELLOW}[⏸️] Browser Chrome tetap terbuka untuk Anda inspeksi.{Style.RESET_ALL}\n"
+                                f"{Fore.CYAN}[»] Tekan ENTER di terminal ini untuk menutup browser dan melanjutkan...{Style.RESET_ALL} "
+                            )
+                        except Exception:
+                            pass
+                if ctx:
+                    try:
+                        await ctx.close()
+                    except Exception:
+                        pass
+                if browser:
+                    try:
+                        await browser.close()
+                    except Exception:
+                        pass
+
+        return ret_ok, ret_result
 
     # Alias agar kompatibel dengan pemanggilan generate() maupun generate_checkout()
     generate_checkout = generate

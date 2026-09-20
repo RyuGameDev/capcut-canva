@@ -134,7 +134,6 @@ def print_banner():
     print(f"│ {Fore.WHITE}Engine Browser  : {Fore.GREEN}Google Chrome (Official System Binary)               {Fore.CYAN}│")
     print(f"│ {Fore.WHITE}Anti-Detection  : {Fore.GREEN}Chrome 128-133 Random Fingerprints & Sec-CH-UA       {Fore.CYAN}│")
     print(f"│ {Fore.WHITE}Layanan OTP     : {Fore.GREEN}Mailback Temp-Mail API (@{MAILBACK_DEFAULT_DOMAIN:<19})     {Fore.CYAN}│")
-    print(f"│ {Fore.WHITE}Layanan Nokos   : {Fore.GREEN}SMSCODE.GG (DANA Indonesia Virtual Numbers)          {Fore.CYAN}│")
     print(f"│ {Fore.WHITE}Data Target     : {Fore.YELLOW}{email_cnt:<4} Akun Siap{Fore.WHITE} (data/emails.txt)                         {Fore.CYAN}│")
     print(f"│ {Fore.WHITE}Data Cashier    : {Fore.YELLOW}{cashier_cnt:<4} Link Siap{Fore.WHITE} (data/linkcashier.txt)                     {Fore.CYAN}│")
     print(f"├─────────────────────────── [ PILIHAN MENU ] ────────────────────────────┤")

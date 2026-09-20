@@ -3,8 +3,41 @@ import os
 import random
 import re
 import shutil
+import subprocess
+import time
 from pathlib import Path
 from urllib.parse import urlparse
+
+def ensure_xvfb(display: str = ":99"):
+    """Memastikan virtual framebuffer Xvfb aktif di Linux untuk mode GUI."""
+    if os.name == "nt":
+        return
+    os.environ["DISPLAY"] = display
+
+    disp_num = display.lstrip(":")
+    sock_path = f"/tmp/.X11-unix/X{disp_num}"
+    if os.path.exists(sock_path):
+        return
+
+    try:
+        r = subprocess.run(["pgrep", "-f", f"Xvfb.*{display}"], capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            return
+    except Exception:
+        pass
+
+    xvfb_bin = shutil.which("Xvfb") or "/usr/bin/Xvfb"
+    if os.path.exists(xvfb_bin):
+        try:
+            subprocess.Popen(
+                [xvfb_bin, display, "-screen", "0", "1280x800x24", "-nolisten", "tcp", "-ac"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                preexec_fn=os.setpgrp if hasattr(os, "setpgrp") else None,
+            )
+            time.sleep(1.0)
+        except Exception:
+            pass
 
 def get_chrome_executable() -> str | None:
     """Mendeteksi browser Google Chrome asli yang terinstal di sistem Windows/Linux/Mac."""
@@ -20,9 +53,13 @@ def get_chrome_executable() -> str | None:
         os.path.expandvars(r"%PROGRAMFILES(X86)%\Google\Chrome\Application\chrome.exe"),
         "/usr/bin/google-chrome-stable",
         "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         shutil.which("google-chrome-stable"),
         shutil.which("google-chrome"),
+        shutil.which("chromium"),
+        shutil.which("chromium-browser"),
         shutil.which("chrome"),
     ]
     for p in candidates:

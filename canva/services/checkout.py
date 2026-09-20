@@ -10,39 +10,74 @@ from pathlib import Path
 from typing import Callable, Awaitable
 from playwright.async_api import async_playwright, Page, BrowserContext, TimeoutError as PlaywrightTimeout
 
-from config.settings import (
-    TIMEOUT,
-    SLOW_MO,
-    DEFAULT_HEADLESS,
-    PROXY,
-    MAILBACK_API_KEY,
-    MAILBACK_DEFAULT_DOMAIN,
-    TRIAL_30D_OUTPUT,
-    AUTOPAY_SUCCESS_OUTPUT,
-    FAILED_OUTPUT,
-    MAX_NOKOS_RETRIES,
-    BROWSER_PAUSE_SECONDS,
-    get_imap_config,
-    get_proxy_config,
-)
-from utils.helpers import (
-    get_chrome_executable,
-    apply_browser_stealth,
-    human_type,
-    human_click,
-    human_mouse_move,
-    is_dana_url,
-    solve_dana_captcha,
-)
-from utils.logger import log
-from utils.mailback import MailbackClient, read_canva_code_imap
-from utils.user_agent import get_random_user_agent, get_sec_ch_ua_headers
-from utils.smscode import (
-    order_smscode_number,
-    get_smscode_otp,
-    cancel_smscode_order,
-    finish_smscode_order,
-)
+try:
+    from canva.config.settings import (
+        TIMEOUT,
+        SLOW_MO,
+        DEFAULT_HEADLESS,
+        PROXY,
+        MAILBACK_API_KEY,
+        MAILBACK_DEFAULT_DOMAIN,
+        TRIAL_30D_OUTPUT,
+        AUTOPAY_SUCCESS_OUTPUT,
+        FAILED_OUTPUT,
+        MAX_NOKOS_RETRIES,
+        BROWSER_PAUSE_SECONDS,
+        get_imap_config,
+        get_proxy_config,
+    )
+    from canva.utils.helpers import (
+        get_chrome_executable,
+        apply_browser_stealth,
+        human_type,
+        human_click,
+        human_mouse_move,
+        is_dana_url,
+        solve_dana_captcha,
+    )
+    from canva.utils.logger import log
+    from canva.utils.mailback import MailbackClient, read_canva_code_imap
+    from canva.utils.user_agent import get_random_user_agent, get_sec_ch_ua_headers
+    from canva.utils.smscode import (
+        order_smscode_number,
+        get_smscode_otp,
+        cancel_smscode_order,
+        finish_smscode_order,
+    )
+except ImportError:
+    from config.settings import (
+        TIMEOUT,
+        SLOW_MO,
+        DEFAULT_HEADLESS,
+        PROXY,
+        MAILBACK_API_KEY,
+        MAILBACK_DEFAULT_DOMAIN,
+        TRIAL_30D_OUTPUT,
+        AUTOPAY_SUCCESS_OUTPUT,
+        FAILED_OUTPUT,
+        MAX_NOKOS_RETRIES,
+        BROWSER_PAUSE_SECONDS,
+        get_imap_config,
+        get_proxy_config,
+    )
+    from utils.helpers import (
+        get_chrome_executable,
+        apply_browser_stealth,
+        human_type,
+        human_click,
+        human_mouse_move,
+        is_dana_url,
+        solve_dana_captcha,
+    )
+    from utils.logger import log
+    from utils.mailback import MailbackClient, read_canva_code_imap
+    from utils.user_agent import get_random_user_agent, get_sec_ch_ua_headers
+    from utils.smscode import (
+        order_smscode_number,
+        get_smscode_otp,
+        cancel_smscode_order,
+        finish_smscode_order,
+    )
 
 class CanvaCheckoutService:
     """Service otomasi registrasi & klaim Canva Trial 30 Hari (DANA).
@@ -96,14 +131,23 @@ class CanvaCheckoutService:
             "--no-first-run",
             "--no-default-browser-check",
         ]
-        if self.headless:
+        effective_headless = bool(self.headless)
+        if not effective_headless and os.name != "nt":
+            try:
+                from utils.helpers import ensure_xvfb
+                ensure_xvfb(":99")
+            except Exception:
+                pass
+            os.environ["DISPLAY"] = os.environ.get("DISPLAY", ":99")
+
+        if effective_headless:
             chrome_args.append("--headless=new")
         if proxy_cfg and proxy_cfg.get("server"):
             chrome_args.append(f"--proxy-server={proxy_cfg.get('server')}")
 
         if chrome_path:
-            await notify(f"Menjalankan Real Chrome stealth process (Port={debug_port}, Headless={self.headless})...", status="INFO")
-            proc = subprocess.Popen([chrome_path] + chrome_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            await notify(f"Menjalankan Real Chrome stealth process (Port={debug_port}, Headless={effective_headless})...", status="INFO")
+            proc = subprocess.Popen([chrome_path] + chrome_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=os.environ.copy())
             await asyncio.sleep(2.5)
 
         async with async_playwright() as pw:
@@ -131,6 +175,7 @@ class CanvaCheckoutService:
                         "--disable-logging",
                         "--disable-extensions",
                     ],
+                    "ignore_default_args": ["--enable-automation"],
                 }
                 if proxy_cfg:
                     launch_kwargs["proxy"] = proxy_cfg
@@ -184,6 +229,27 @@ class CanvaCheckoutService:
                 await human_mouse_move(page)
                 await asyncio.sleep(2)
 
+                # Verifikasi & Tunggu jika ada Cloudflare Turnstile Challenge
+                for cf_step in range(12):
+                    try:
+                        p_title = await page.title()
+                    except Exception:
+                        p_title = ""
+                    if "Just a moment" in p_title or "Cloudflare" in p_title:
+                        await notify("Mendeteksi proteksi Cloudflare Turnstile, menunggu verifikasi...", status="WARN")
+                        await human_mouse_move(page, steps=3)
+                        try:
+                            for cf_sel in ['iframe[src*="cloudflare"]', 'iframe[src*="turnstile"]', '#cf-turnstile', '.cf-turnstile', '#challenge-stage']:
+                                cf_loc = page.locator(cf_sel).first
+                                if await cf_loc.is_visible(timeout=1000):
+                                    await cf_loc.click()
+                                    break
+                        except Exception:
+                            pass
+                        await asyncio.sleep(1.5)
+                    else:
+                        break
+
                 # ── STEP 2: Klik 'Continue with email' (click.txt baris 1) ───────
                 await notify("Mencari tombol 'Continue with email'...", status="STEP")
                 btn_email = None
@@ -197,7 +263,7 @@ class CanvaCheckoutService:
                 ]:
                     try:
                         loc = page.locator(sel).first
-                        if await loc.is_visible(timeout=2000):
+                        if await loc.is_visible(timeout=4000):
                             btn_email = loc
                             break
                     except Exception:
@@ -219,7 +285,7 @@ class CanvaCheckoutService:
                 ]:
                     try:
                         loc = page.locator(sel).first
-                        if await loc.is_visible(timeout=3000):
+                        if await loc.is_visible(timeout=5000):
                             input_email = loc
                             break
                     except Exception:
@@ -427,10 +493,13 @@ class CanvaCheckoutService:
 
                     await asyncio.sleep(0.8)
 
-                # ── STEP 10: Handle modal onboarding lanjutan jika ada (Got it, next / Next)
-                for _ in range(3):
+                # ── STEP 10: Handle modal onboarding lanjutan jika ada (Got it, next / Not now / Skip / Messaging Preferences)
+                for _ in range(4):
                     btn_next = None
                     for sel in [
+                        'button:has-text("Not now")',
+                        'button:has-text("Skip")',
+                        'button:has-text("Maybe later")',
                         'button:has-text("Got it, next")',
                         'text="Got it, next"',
                         'button:has-text("Next")',
@@ -444,7 +513,12 @@ class CanvaCheckoutService:
                         except Exception:
                             pass
                     if btn_next:
-                        await notify("Klik tombol dialog berikutnya (Got it, next)...", status="STEP")
+                        btn_txt = ""
+                        try:
+                            btn_txt = await btn_next.inner_text()
+                        except Exception:
+                            pass
+                        await notify(f"Klik tombol dialog berikutnya ({btn_txt or 'Next'})...", status="STEP")
                         await human_click(btn_next)
                         await asyncio.sleep(1.5)
 
@@ -686,8 +760,11 @@ class CanvaCheckoutService:
         label: str = "CASHIER",
         worker_id: int = 1,
         notify_cb: Callable[[str], Awaitable[None]] | None = None,
+        use_proxy: bool = False,
     ) -> bool:
-        """Menjalankan AUTOPAY DANA ONLY langsung dari link cashier (data/linkcashier.txt)."""
+        """Menjalankan AUTOPAY DANA ONLY langsung dari link cashier (data/linkcashier.txt).
+        PENTING: DANA WAF memblokir proxy. Portal pembayaran DANA WAJIB menggunakan koneksi langsung (DIRECT).
+        """
         prefix = f"[WORKER-{worker_id}]"
 
         async def notify(msg: str, status: str = "INFO"):
@@ -695,8 +772,8 @@ class CanvaCheckoutService:
             if notify_cb:
                 await notify_cb(f"{prefix} {msg}")
 
-        proxy_cfg = get_proxy_config()
-        await notify(f"Memproses Autopay DANA Only untuk: {label}...", status="STEP")
+        proxy_cfg = get_proxy_config() if use_proxy else None
+        await notify(f"Memproses Autopay DANA Only (Direct / Tanpa Proxy) untuk: {label}...", status="STEP")
 
         proc = None
         chrome_path = get_chrome_executable()
@@ -742,6 +819,7 @@ class CanvaCheckoutService:
                     "headless": False,  # DANA WAF mendeteksi headless, selalu headed persis capcut2
                     "slow_mo": SLOW_MO,
                     "args": chrome_args,
+                    "ignore_default_args": ["--enable-automation"],
                 }
                 if proxy_cfg:
                     launch_kwargs["proxy"] = proxy_cfg

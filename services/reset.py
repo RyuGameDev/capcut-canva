@@ -10,6 +10,7 @@ import time
 from typing import Callable, Awaitable
 from playwright.async_api import async_playwright
 
+import config.settings
 from config.settings import (
     TIMEOUT,
     SLOW_MO,
@@ -184,15 +185,17 @@ class ResetService:
         mb_client = MailbackClient(os.getenv("MAILBACK_API_KEY", "anjaymabarcuy"))
         browser = None
         ctx = None
+        ret_ok = False
+        ret_result = None
 
-        try:
-            proxy_cfg = get_proxy_config()
-            if proxy_cfg:
-                await notify(f"🌐 Menginisialisasi Chrome (Headless={headless}, Proxy={proxy_cfg.get('server')})...")
-            else:
-                await notify(f"🌐 Menginisialisasi Chrome (Headless={headless})...")
+        proxy_cfg = get_proxy_config()
+        if proxy_cfg:
+            await notify(f"🌐 Menginisialisasi Chrome (Headless={headless}, Proxy={proxy_cfg.get('server')})...")
+        else:
+            await notify(f"🌐 Menginisialisasi Chrome (Headless={headless})...")
 
-            async with async_playwright() as pw:
+        async with async_playwright() as pw:
+            try:
                 chrome_args = [
                     "--disable-blink-features=AutomationControlled",
                     "--no-sandbox",
@@ -220,6 +223,7 @@ class ResetService:
                     "user_agent": random_ua,
                     "locale": "en-US",
                     "timezone_id": "Asia/Jakarta",
+                    "service_workers": "block",
                 }
                 if proxy_cfg:
                     context_kwargs["proxy"] = proxy_cfg
@@ -227,7 +231,7 @@ class ResetService:
                 effective_timeout = get_effective_timeout(proxy_cfg)
                 ctx = await browser.new_context(**context_kwargs)
                 await apply_browser_stealth(ctx)
-                await apply_media_blocking(ctx, BLOCK_MEDIA, BLOCK_FONTS)
+                await apply_media_blocking(ctx, config.settings.BLOCK_MEDIA, config.settings.BLOCK_FONTS)
                 page = await ctx.new_page()
                 page.set_default_timeout(effective_timeout)
 
@@ -321,30 +325,38 @@ class ResetService:
                 await asyncio.sleep(3)
 
                 await notify("🎉 Password berhasil di-reset!")
-                return True, new_password
+                ret_ok = True
+                ret_result = new_password
 
-        except Exception as e:
-            err_msg = str(e)
-            log(f"Reset error [{email}]: {err_msg}", "ERROR")
-            return False, err_msg
-        finally:
-            if not headless and browser:
-                try:
-                    await asyncio.to_thread(
-                        input,
-                        f"\n{Fore.YELLOW}======================================================================{Style.RESET_ALL}\n"
-                        f"{Fore.YELLOW}[⏸️] Browser Chrome tetap terbuka untuk Anda inspeksi.{Style.RESET_ALL}\n"
-                        f"{Fore.CYAN}[»] Tekan ENTER di terminal ini untuk menutup browser dan melanjutkan...{Style.RESET_ALL} "
-                    )
-                except Exception:
-                    pass
-            if ctx:
-                try:
-                    await ctx.close()
-                except Exception:
-                    pass
-            if browser:
-                try:
-                    await browser.close()
-                except Exception:
-                    pass
+            except Exception as e:
+                err_msg = str(e)
+                log(f"Reset error [{email}]: {err_msg}", "ERROR")
+                ret_ok = False
+                ret_result = err_msg
+            finally:
+                if not headless and browser:
+                    if os.environ.get("BOT_AUTO_CLOSE") == "1":
+                        log("[⏸️] Browser Chrome terbuka untuk inspeksi. Menutup otomatis dalam 15 detik...", "INFO")
+                        await asyncio.sleep(15)
+                    else:
+                        try:
+                            await asyncio.to_thread(
+                                input,
+                                f"\n{Fore.YELLOW}======================================================================{Style.RESET_ALL}\n"
+                                f"{Fore.YELLOW}[⏸️] Browser Chrome tetap terbuka untuk Anda inspeksi.{Style.RESET_ALL}\n"
+                                f"{Fore.CYAN}[»] Tekan ENTER di terminal ini untuk menutup browser dan melanjutkan...{Style.RESET_ALL} "
+                            )
+                        except Exception:
+                            pass
+                if ctx:
+                    try:
+                        await ctx.close()
+                    except Exception:
+                        pass
+                if browser:
+                    try:
+                        await browser.close()
+                    except Exception:
+                        pass
+
+        return ret_ok, ret_result

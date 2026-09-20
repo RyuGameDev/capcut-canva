@@ -19,9 +19,13 @@ def get_chrome_executable() -> str | None:
         os.path.expandvars(r"%PROGRAMFILES(X86)%\Google\Chrome\Application\chrome.exe"),
         "/usr/bin/google-chrome-stable",
         "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         shutil.which("google-chrome-stable"),
         shutil.which("google-chrome"),
+        shutil.which("chromium"),
+        shutil.which("chromium-browser"),
         shutil.which("chrome"),
     ]
     for p in candidates:
@@ -120,18 +124,45 @@ async def apply_browser_stealth(context_or_page):
 async def apply_media_blocking(context_or_page, enabled: bool = True, block_fonts: bool = False):
     """Memblokir semua resource media (gambar, video, streaming) untuk menghemat kuota & mempercepat loading.
     Domain DANA & Payment Gateway (termasuk captcha DANA & QRIS) SELALU dibiarkan tanpa blokir.
-    Font & elemen HTML di DOM tetap dibiarkan normal.
+    Font & elemen HTML di DOM tetap dibiarkan normal (kecuali jika block_fonts=True).
     """
     if not enabled:
         return
 
-    # Whitelist keyword untuk DANA dan Payment Gateway (TIDAK PERNAH DIBLOKIR)
+    # Whitelist keyword khusus DANA dan Payment Gateway (TIDAK PERNAH DIBLOKIR)
     DANA_WHITELIST_KEYWORDS = (
-        "dana.id", "danacdn", "alipay", "alipayobjects", "linkcashier",
-        "pipopay", "pipopayment", "rds-drag", "wallet", "qris", "recaptcha", "hcaptcha"
+        "dana.id", "danacdn.com", "alipay.com", "alipayobjects.com", "linkcashier",
+        "pipopay.com", "pipopayment.com", "rds-drag", "qris", "recaptcha", "hcaptcha"
     )
 
-    VIDEO_EXTS = (".mp4", ".webm", ".m3u8", ".ts", ".m4s", ".ogg", "tplv-")
+    IMAGE_EXTS = (
+        ".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif",
+        ".svg", ".ico", ".bmp", ".heic", ".tiff", ".image"
+    )
+    VIDEO_EXTS = (
+        ".mp4", ".webm", ".m3u8", ".ts", ".m4s", ".ogg",
+        ".mov", ".avi", ".flv", ".wmv", ".m4v",
+        ".mp3", ".wav", ".aac", ".m4a", ".opus"
+    )
+    BYTEDANCE_MEDIA_PATTERNS = (
+        "ibyteimg.com",
+        "byteimg.com",
+        "tos-alisg-i-",
+        "tos-alisg-v-",
+        "tos-maliva-i-",
+        "tos-maliva-v-",
+        "tos-maliva-avt",
+        "tos-useast-i-",
+        "tos-useast-v-",
+        "tos-mys-i-",
+        "tos-mys-v-",
+        "~tplv-",
+        "compress:q",
+        "image.imag",
+        "template-video",
+        "template_video",
+        "web_tools/",
+    )
 
     async def _handle_route(route):
         try:
@@ -144,13 +175,31 @@ async def apply_media_blocking(context_or_page, enabled: bool = True, block_font
                 await route.continue_()
                 return
 
-            # 2. Font selalu dibiarkan
-            if res_type == "font":
+            # 2. Font
+            if res_type == "font" or any(url.endswith(fe) for fe in (".woff", ".woff2", ".ttf", ".otf", ".eot")):
+                if block_fonts:
+                    await route.abort()
+                else:
+                    await route.continue_()
+                return
+
+            # 3. Blokir semua tipe resource gambar, media, imageset
+            if res_type in ("image", "media", "imageset"):
+                await route.abort()
+                return
+
+            # 4. Pastikan HTML document, script JS, dan stylesheet CSS tidak terblokir
+            if res_type in ("document", "script", "stylesheet") and not any(ext in url for ext in IMAGE_EXTS):
                 await route.continue_()
                 return
 
-            # 3. Blokir gambar dan video (termasuk thumbnail template & video feed CapCut)
-            if res_type in ("image", "media") or any(ext in url for ext in VIDEO_EXTS):
+            # 5. Blokir jika URL mengandung ekstensi gambar / video / audio
+            if any(ext in url for ext in IMAGE_EXTS) or any(ext in url for ext in VIDEO_EXTS):
+                await route.abort()
+                return
+
+            # 6. Blokir request CDN media ByteDance / CapCut (regional cluster: SG, US, Maliva, dll)
+            if any(pat in url for pat in BYTEDANCE_MEDIA_PATTERNS):
                 await route.abort()
                 return
 
