@@ -3,6 +3,15 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from bot_config.settings import MONGO_URI, MONGO_DB_NAME
 
 try:
+    import dns.resolver
+    # Paksa dnspython memakai DNS publik Google/Cloudflare agar query SRV record mongodb+srv://
+    # tidak terhalang / timeout oleh embedded DNS internal Docker (127.0.0.11)
+    dns.resolver.default_resolver = dns.resolver.Resolver(configure=False)
+    dns.resolver.default_resolver.nameservers = ['8.8.8.8', '1.1.1.1', '8.8.4.4', '1.0.0.1']
+except Exception:
+    pass
+
+try:
     import certifi
     ca_file = certifi.where()
 except Exception:
