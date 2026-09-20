@@ -3,15 +3,6 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from bot_config.settings import MONGO_URI, MONGO_DB_NAME
 
 try:
-    import dns.resolver
-    # Paksa dnspython memakai DNS publik Google/Cloudflare agar query SRV record mongodb+srv://
-    # tidak terhalang / timeout oleh embedded DNS internal Docker (127.0.0.11)
-    dns.resolver.default_resolver = dns.resolver.Resolver(configure=False)
-    dns.resolver.default_resolver.nameservers = ['8.8.8.8', '1.1.1.1', '8.8.4.4', '1.0.0.1']
-except Exception:
-    pass
-
-try:
     import certifi
     ca_file = certifi.where()
 except Exception:
@@ -36,8 +27,11 @@ def _normalize_mongo_uri(uri: str) -> str:
                 if parsed.password:
                     user_info += f":{parsed.password}"
                 user_info += "@"
+            path = parsed.path or "/"
+            if not path.startswith("/"):
+                path = "/" + path
             shards = "ac-gpeho7a-shard-00-00.2hydmat.mongodb.net:27017,ac-gpeho7a-shard-00-01.2hydmat.mongodb.net:27017,ac-gpeho7a-shard-00-02.2hydmat.mongodb.net:27017"
-            direct_uri = f"mongodb://{user_info}{shards}/?ssl=true&replicaSet=atlas-oipe8c-shard-0&authSource=admin&retryWrites=true&w=majority"
+            direct_uri = f"mongodb://{user_info}{shards}{path}?ssl=true&replicaSet=atlas-oipe8c-shard-0&authSource=admin&retryWrites=true&w=majority"
             return direct_uri
         except Exception:
             return raw_uri

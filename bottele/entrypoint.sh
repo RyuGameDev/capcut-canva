@@ -7,6 +7,11 @@ echo "   Engine: Official Google Chrome + GOST + Xvfb Virtual Display"
 echo "   Author: ryudev (ryujin)"
 echo "======================================================================"
 
+# 0. Bersihkan lock file X11 lama jika container direstart
+rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 2>/dev/null || true
+pkill -9 Xvfb 2>/dev/null || true
+mkdir -p /tmp/.X11-unix 2>/dev/null || true
+
 # 1. Jalankan Xvfb Virtual Display
 echo "[1/3] Menjalankan Xvfb di DISPLAY :99..."
 Xvfb :99 -screen 0 1280x800x24 -nolisten tcp &
