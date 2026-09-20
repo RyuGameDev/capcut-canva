@@ -9,6 +9,10 @@ services:
     restart: unless-stopped
     # shm_size penting untuk Google Chrome agar tidak crash kehabisan shared memory saat render web
     shm_size: '2gb'
+    # DNS publik untuk mengatasi timeout query SRV record MongoDB Atlas di Docker
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     env_file:
       - .env
     environment:
