@@ -85,6 +85,23 @@ def get_canva_menu_keyboard(pricing: dict | None = None) -> InlineKeyboardMarkup
     ]
     return InlineKeyboardMarkup(keyboard)
 
+def get_canva_success_keyboard(cashier_url: str = "", tempmail_url: str = "") -> InlineKeyboardMarkup:
+    """Keyboard aksi setelah pembuatan akun Canva sukses."""
+    keyboard = []
+    top_row = []
+    if cashier_url:
+        top_row.append(InlineKeyboardButton("💳 Link Kasir DANA", url=cashier_url))
+    if tempmail_url:
+        top_row.append(InlineKeyboardButton("📬 Buka TempMail (OTP)", url=tempmail_url))
+    if top_row:
+        keyboard.append(top_row)
+
+    keyboard.append([
+        InlineKeyboardButton("🎨 Menu Canva", callback_data="engine:canva"),
+        InlineKeyboardButton("🏠 Menu Utama", callback_data="nav:home"),
+    ])
+    return InlineKeyboardMarkup(keyboard)
+
 def get_alightmotion_menu_keyboard(pricing: dict | None = None) -> InlineKeyboardMarkup:
     """Menu Alight Motion Engine dengan harga token dinamis."""
     am_pricing = (pricing or {}).get("alightmotion", {})

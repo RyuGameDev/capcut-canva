@@ -1371,7 +1371,6 @@ class CheckoutService:
                     "--disable-blink-features=AutomationControlled",
                     "--no-sandbox",
                     "--disable-dev-shm-usage",
-                    "--disable-gpu",
                     "--log-level=3",
                     "--silent-debugger-extension-api",
                     "--disable-logging",
@@ -1570,7 +1569,6 @@ class CheckoutService:
                     "--disable-blink-features=AutomationControlled",
                     "--no-sandbox",
                     "--disable-dev-shm-usage",
-                    "--disable-gpu",
                     "--log-level=3",
                     "--silent-debugger-extension-api",
                     "--disable-logging",
@@ -2225,7 +2223,6 @@ class CheckoutService:
             "--no-default-browser-check",
             "--no-sandbox",
             "--disable-dev-shm-usage",
-            "--disable-gpu",
         ]
 
         if proxy_cfg and proxy_cfg.get("server"):

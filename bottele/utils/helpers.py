@@ -35,10 +35,10 @@ def ensure_xvfb(display: str = ":99"):
     os.environ["DISPLAY"] = display
 
     disp_num = display.lstrip(":")
+    lock_file = f"/tmp/.X{disp_num}-lock"
     sock_path = f"/tmp/.X11-unix/X{disp_num}"
-    if os.path.exists(sock_path):
-        return
 
+    # 1. Cek apakah proses Xvfb benar-benar hidup
     try:
         r = subprocess.run(["pgrep", "-f", f"Xvfb.*{display}"], capture_output=True, text=True)
         if r.returncode == 0 and r.stdout.strip():
@@ -46,6 +46,15 @@ def ensure_xvfb(display: str = ":99"):
     except Exception:
         pass
 
+    # 2. Jika proses tidak hidup tetapi file lock / socket masih ada (stale), hapus file stale tersebut!
+    for stale_path in [lock_file, sock_path]:
+        try:
+            if os.path.exists(stale_path):
+                os.remove(stale_path)
+        except Exception:
+            pass
+
+    # 3. Jalankan Xvfb baru
     xvfb_bin = shutil.which("Xvfb") or "/usr/bin/Xvfb"
     if os.path.exists(xvfb_bin):
         try:

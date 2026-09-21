@@ -59,6 +59,52 @@ def format_progress_text(title: str, step: str, tx_id: str, cost: int) -> str:
         f"_Mohon tunggu, browser otomatis sedang berjalan..._"
     )
 
+def format_canva_success_card(
+    email: str,
+    plan_name: str = "Canva Pro 30D Trial",
+    cashier_url: str = "",
+    is_autopay: bool = False,
+    notes: str = ""
+) -> str:
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    clean_email = email.split(":", 1)[0].strip() if ":" in email else email.strip()
+    tempmail_url = f"https://tempmail.ryudev.id/{clean_email}" if clean_email and "@" in clean_email else ""
+    title = "🎉 *CANVA PRO BERHASIL DIAKTIFKAN!*" if is_autopay else "🎉 *CANVA CHECKOUT BERHASIL!*"
+
+    lines = [
+        title,
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+        f"⏰ *Waktu:* `{now_str}`",
+        f"🛠️ *Engine:* `CANVA AUTOMATION`",
+        f"📦 *Plan:* `{plan_name}`",
+        f"📧 *Email:* `{clean_email}`",
+    ]
+
+    if tempmail_url:
+        lines.append(f"📬 *Akses Email (OTP Login):*\n`{tempmail_url}`")
+        lines.append(f"📋 *Format Cepat:*\n`{clean_email}|{tempmail_url}`")
+    else:
+        lines.append(f"📋 *Format Cepat:* `{clean_email}`")
+
+    if is_autopay:
+        lines.append("💳 *Status Pembayaran:* `AUTOPAY DANA SUCCESS (PRO AKTIF)`")
+
+    if cashier_url and not is_autopay:
+        lines.append(f"\n🔗 *Link Kasir Pembayaran:*\n`{cashier_url}`")
+
+    if notes:
+        lines.append(f"\n📌 *Catatan:* {notes}")
+
+    lines.append("━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+    lines.append("💡 *Panduan Login Canva:*")
+    lines.append("1. Buka Canva -> *Lanjutkan dengan email*")
+    lines.append(f"2. Masukkan `{clean_email}` -> Minta kode OTP")
+    if tempmail_url:
+        lines.append(f"3. Buka tautan akses email di atas untuk mengambil OTP")
+    lines.append("━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+    lines.append("👑 *Developer:* `ryudev (ryujin)`")
+    return "\n".join(lines)
+
 def format_success_card(
     engine: str,
     plan_name: str,
@@ -69,6 +115,18 @@ def format_success_card(
     is_autopay: bool = False,
     notes: str = ""
 ) -> str:
+    if engine.lower() == "canva":
+        target_email = new_email
+        if not target_email and account_input:
+            target_email = account_input.split(":", 1)[0].strip()
+        return format_canva_success_card(
+            email=target_email or account_input,
+            plan_name=plan_name,
+            cashier_url=cashier_url,
+            is_autopay=is_autopay,
+            notes=notes,
+        )
+
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     header = "🎉 *PROSES BERHASIL DISELESAIKAN!*"
     

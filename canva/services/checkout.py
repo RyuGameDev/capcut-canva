@@ -1287,14 +1287,16 @@ class CanvaCheckoutService:
 
     def _save_success_result(self, res: dict):
         sep = "=" * 70
+        email = res.get('email', '')
+        tempmail_url = f"https://tempmail.ryudev.id/{email}" if email and "@" in email else ""
         block = [
             sep,
             f"WAKTU        : {res['time']}",
             f"DEVELOPER    : ryudev (ryujin)",
             f"PLAN         : {res['plan']}",
-            f"EMAIL CANVA  : {res['email']}",
-            f"PASSWORD     : {res['password']}",
-            f"FORMAT CEPAT : {res['email']}:{res['password']}",
+            f"EMAIL CANVA  : {email}",
+            f"AKSES EMAIL  : {tempmail_url}",
+            f"FORMAT CEPAT : {email}|{tempmail_url}" if tempmail_url else f"{email}:{res.get('password','')}",
             f"LINK DANA CASHIER:",
             res['cashier_url'],
             sep + "\n",
@@ -1305,18 +1307,34 @@ class CanvaCheckoutService:
     def _save_autopay_success(self, email_or_label: str, pwd: str, cashier_url: str):
         sep = "=" * 70
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        tempmail_url = f"https://tempmail.ryudev.id/{email_or_label}" if "@" in email_or_label else ""
         block = [
             sep,
             f"WAKTU        : {now_str}",
             f"DEVELOPER    : ryudev (ryujin)",
             f"JENIS        : AUTOPAY DANA SUCCESS (NOKOS/SMSCODE)",
             f"AKUN / LABEL : {email_or_label}",
-            f"PASSWORD     : {pwd}",
+        ]
+        if tempmail_url:
+            block.append(f"AKSES EMAIL  : {tempmail_url}")
+            block.append(f"FORMAT CEPAT : {email_or_label}|{tempmail_url}")
+        else:
+            block.append(f"PASSWORD     : {pwd}")
+        block.extend([
             f"LINK CASHIER : {cashier_url}",
             sep + "\n",
-        ]
+        ])
         with open(AUTOPAY_SUCCESS_OUTPUT, "a", encoding="utf-8") as f:
             f.write("\n".join(block))
+
+        if tempmail_url:
+            try:
+                from canva.config.settings import RESULTS_DIR
+                lines_file = RESULTS_DIR / "canva_success_lines.txt"
+                with open(lines_file, "a", encoding="utf-8") as f:
+                    f.write(f"{email_or_label}|{tempmail_url}\n")
+            except Exception:
+                pass
 
     def _save_failed_result(self, email: str, password: str, reason: str):
         sep = "-" * 70

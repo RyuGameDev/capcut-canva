@@ -208,7 +208,6 @@ class ResetService:
                     "--disable-blink-features=AutomationControlled",
                     "--no-sandbox",
                     "--disable-dev-shm-usage",
-                    "--disable-gpu",
                     "--log-level=3",
                     "--silent-debugger-extension-api",
                     "--disable-logging",

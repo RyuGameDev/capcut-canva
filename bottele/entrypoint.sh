@@ -7,9 +7,10 @@ echo "   Engine: Official Google Chrome + GOST + Xvfb Virtual Display"
 echo "   Author: ryudev (ryujin)"
 echo "======================================================================"
 
-# 1. Jalankan Xvfb Virtual Display
+# 1. Jalankan Xvfb Virtual Display (Bersihkan stale locks jika ada)
 echo "[1/3] Menjalankan Xvfb di DISPLAY :99..."
-Xvfb :99 -screen 0 1280x800x24 -nolisten tcp &
+rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 || true
+Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -ac &
 export DISPLAY=:99
 
 # 2. Jalankan GOST Tunnel jika variabel disediakan

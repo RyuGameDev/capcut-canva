@@ -23,10 +23,12 @@ from bot_utils.keyboards import (
     get_canva_plan_keyboard,
     get_canva_account_choice_keyboard,
     get_canva_menu_keyboard,
+    get_canva_success_keyboard,
     get_cancel_keyboard,
 )
 from bot_utils.formatters import (
     format_success_card,
+    format_canva_success_card,
     format_canva_header,
 )
 
@@ -257,15 +259,19 @@ async def execute_canva_flow(update: Update, context: ContextTypes.DEFAULT_TYPE,
 
     if ok:
         cashier_url = data.get("cashier_url", "") if isinstance(data, dict) else ""
-        card = format_success_card(
-            engine="canva",
+        tempmail_url = f"https://tempmail.ryudev.id/{email}" if email and "@" in email else ""
+        card = format_canva_success_card(
+            email=email,
             plan_name=plan_label,
-            account_input=f"{email}:{password}",
             cashier_url=cashier_url,
             is_autopay=(action == "getlink_pay"),
             notes="Akun Canva Pro / Business siap digunakan!"
         )
-        await status_msg.edit_text(card, reply_markup=get_canva_menu_keyboard(), parse_mode="Markdown")
+        reply_markup = get_canva_success_keyboard(
+            cashier_url=cashier_url if action == "getlink" else "",
+            tempmail_url=tempmail_url
+        )
+        await status_msg.edit_text(card, reply_markup=reply_markup, parse_mode="Markdown")
 
     return ConversationHandler.END
 
@@ -308,15 +314,17 @@ async def cashier_input_message(update: Update, context: ContextTypes.DEFAULT_TY
     )
 
     if ok:
-        card = format_success_card(
-            engine="canva",
+        extracted_email = label if "@" in label else ""
+        tempmail_url = f"https://tempmail.ryudev.id/{extracted_email}" if extracted_email else ""
+        card = format_canva_success_card(
+            email=extracted_email or label,
             plan_name="Autopay DANA Only",
-            account_input="",
             cashier_url=cashier_url,
             is_autopay=True,
             notes="Pembayaran DANA Kasir Canva berhasil diselesaikan via Nokos Virtual Number.",
         )
-        await status_msg.edit_text(card, reply_markup=get_canva_menu_keyboard(), parse_mode="Markdown")
+        reply_markup = get_canva_success_keyboard(tempmail_url=tempmail_url)
+        await status_msg.edit_text(card, reply_markup=reply_markup, parse_mode="Markdown")
 
     return ConversationHandler.END
 
