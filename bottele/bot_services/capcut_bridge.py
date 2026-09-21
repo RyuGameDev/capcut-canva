@@ -72,6 +72,11 @@ class CapcutBridge:
         plan: str,
         user_settings: dict,
         notify_cb: Callable[[str], Awaitable[None]] | None = None,
+        custom_alias: str | None = None,
+        custom_user_email: str | None = None,
+        custom_new_password: str | None = None,
+        otp_prompt_cb: Callable[[str, str], Awaitable[str]] | None = None,
+        skip_email_change: bool = False,
     ) -> tuple[bool, dict | str, str]:
         """
         Alur [1]: GET LINK CHECKOUT ONLY CapCut
@@ -79,7 +84,12 @@ class CapcutBridge:
         cls._sync_media_settings(user_settings)
         headless = cls._resolve_headless(user_settings)
         seats = 7 if plan == PLAN_TEAMS_7SEAT else 1
-        imap_cfg = cls._build_imap_cfg(user_settings)
+        if skip_email_change:
+            imap_cfg = None
+            custom_user_email = None
+        else:
+            imap_cfg = None if custom_user_email else cls._build_imap_cfg(user_settings)
+        custom_pwd = custom_new_password or user_settings.get("default_password", "masuk123")
 
         svc = CheckoutService()
         ok, res = await svc.generate(
@@ -90,6 +100,10 @@ class CapcutBridge:
             progress_cb=notify_cb,
             imap_cfg=imap_cfg,
             headless=headless,
+            custom_alias=custom_alias,
+            custom_user_email=custom_user_email,
+            custom_new_password=custom_pwd,
+            otp_prompt_cb=otp_prompt_cb,
         )
 
         if ok:
@@ -104,6 +118,11 @@ class CapcutBridge:
         plan: str,
         user_settings: dict,
         notify_cb: Callable[[str], Awaitable[None]] | None = None,
+        custom_alias: str | None = None,
+        custom_user_email: str | None = None,
+        custom_new_password: str | None = None,
+        otp_prompt_cb: Callable[[str, str], Awaitable[str]] | None = None,
+        skip_email_change: bool = False,
     ) -> tuple[bool, dict | str, str]:
         """
         Alur [2]: GET LINK + AUTOPAY DANA CapCut
@@ -111,7 +130,12 @@ class CapcutBridge:
         cls._sync_media_settings(user_settings)
         headless = cls._resolve_headless(user_settings)
         seats = 7 if plan == PLAN_TEAMS_7SEAT else 1
-        imap_cfg = cls._build_imap_cfg(user_settings)
+        if skip_email_change:
+            imap_cfg = None
+            custom_user_email = None
+        else:
+            imap_cfg = None if custom_user_email else cls._build_imap_cfg(user_settings)
+        custom_pwd = custom_new_password or user_settings.get("default_password", "masuk123")
 
         svc = CheckoutService()
         ok, res = await svc.generate_with_autopay(
@@ -122,6 +146,10 @@ class CapcutBridge:
             progress_cb=notify_cb,
             imap_cfg=imap_cfg,
             headless=headless,
+            custom_alias=custom_alias,
+            custom_user_email=custom_user_email,
+            custom_new_password=custom_pwd,
+            otp_prompt_cb=otp_prompt_cb,
         )
 
         if ok:
@@ -157,16 +185,20 @@ class CapcutBridge:
         cls,
         email: str,
         password: str,
-        custom_alias: str,
-        user_settings: dict,
+        custom_alias: str = "",
+        user_settings: dict | None = None,
         notify_cb: Callable[[str], Awaitable[None]] | None = None,
+        custom_user_email: str | None = None,
+        custom_new_password: str | None = None,
+        otp_prompt_cb: Callable[[str, str], Awaitable[str]] | None = None,
     ) -> tuple[bool, dict | str, str]:
         """
         Alur [4]: Tautkan / Ganti Email & Reset Password CapCut
         """
+        user_settings = user_settings or {}
         cls._sync_media_settings(user_settings)
         headless = cls._resolve_headless(user_settings)
-        custom_pwd = user_settings.get("default_password", "masuk123")
+        custom_pwd = custom_new_password or user_settings.get("default_password", "masuk123")
         imap_cfg = cls._build_imap_cfg(user_settings)
 
         svc = CheckoutService()
@@ -178,6 +210,8 @@ class CapcutBridge:
             progress_cb=notify_cb,
             imap_cfg=imap_cfg,
             headless=headless,
+            custom_user_email=custom_user_email,
+            otp_prompt_cb=otp_prompt_cb,
         )
 
         if ok:

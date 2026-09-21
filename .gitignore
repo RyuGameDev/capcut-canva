@@ -59,4 +59,7 @@ playwright-report/
 *.sublime-workspace
 *.swp
 
-
+# Archives
+*.zip
+*.tar.gz
+*.tar

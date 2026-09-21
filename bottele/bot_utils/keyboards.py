@@ -276,3 +276,35 @@ def get_settings_keyboard(settings: dict) -> InlineKeyboardMarkup:
 
 def get_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton("❌ Batal", callback_data="nav:cancel")]])
+
+def get_capcut_email_choice_keyboard() -> InlineKeyboardMarkup:
+    """Keyboard pilihan metode email untuk tautkan email & reset password CapCut."""
+    keyboard = [
+        [
+            InlineKeyboardButton("🎲 Default (@ryudev.site)", callback_data="cc_email_choice:default"),
+        ],
+        [
+            InlineKeyboardButton("✏️ Pakai Email Sendiri", callback_data="cc_email_choice:custom"),
+        ],
+        [
+            InlineKeyboardButton("❌ Batalkan", callback_data="nav:cancel"),
+        ]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_capcut_link_confirm_keyboard(is_pay: bool = False) -> InlineKeyboardMarkup:
+    """Keyboard konfirmasi apakah mau tautkan email & ganti password CapCut."""
+    no_label = "⏩ Tidak (Hanya Ambil Link & Bayar)" if is_pay else "⏩ Tidak (Hanya Ambil Link Checkout)"
+    keyboard = [
+        [
+            InlineKeyboardButton("✅ Ya, Tautkan Email & Password", callback_data="cc_link_confirm:yes"),
+        ],
+        [
+            InlineKeyboardButton(no_label, callback_data="cc_link_confirm:no"),
+        ],
+        [
+            InlineKeyboardButton("❌ Batalkan", callback_data="nav:cancel"),
+        ]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+

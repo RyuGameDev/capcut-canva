@@ -1,0 +1,106 @@
+======================================================================
+PANDUAN LENGKAP SETUP OPENSSH SERVER DI WINDOWS RDP
+Developer: ryudev (ryujin)
+======================================================================
+
+Dokumen ini berisi panduan dan script 1-klik untuk mengaktifkan OpenSSH Server
+di Windows RDP (Windows 10 Pro, Windows 11, Ghost Spectre, maupun Windows Server)
+sehingga server Windows bisa diakses via SSH terminal dari luar (port 22).
+
+CATATAN:
+Metode ini menggunakan installer resmi Win32-OpenSSH dari Microsoft GitHub.
+Metode ini 100% selalu berhasil dan TIDAK AKAN terkena error "Element not found"
+meskipun Windows Update di RDP sudah dimatikan.
+
+----------------------------------------------------------------------
+[LANGKAH 1] SCRIPT SETUP OTOMATIS (POWERSHELL ADMINISTRATOR)
+----------------------------------------------------------------------
+Buka PowerShell di dalam RDP:
+Klik kanan Start Menu -> Pilih "Windows PowerShell (Admin)"
+Copy dan Paste seluruh script di bawah ini, lalu tekan Enter:
+
+# ==================== SCRIPT OPENSSH 1-KLIK ====================
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$tempDir = "C:\SetupTemp"
+New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
+
+Write-Host "==========================================" -ForegroundColor Cyan
+Write-Host "[1/5] Mendownload Win32-OpenSSH resmi Microsoft..." -ForegroundColor Yellow
+Write-Host "==========================================" -ForegroundColor Cyan
+$url = "https://github.com/PowerShell/Win32-OpenSSH/releases/download/v9.5.0.0p1-Beta/OpenSSH-Win64.zip"
+$zip = "$tempDir\openssh.zip"
+Invoke-WebRequest -Uri $url -OutFile $zip
+
+Write-Host "==========================================" -ForegroundColor Cyan
+Write-Host "[2/5] Mengekstrak ke C:\Program Files\OpenSSH..." -ForegroundColor Yellow
+Write-Host "==========================================" -ForegroundColor Cyan
+Expand-Archive -Path $zip -DestinationPath "C:\Program Files" -Force
+if (Test-Path "C:\Program Files\OpenSSH-Win64") {
+    if (Test-Path "C:\Program Files\OpenSSH") { Remove-Item -Recurse -Force "C:\Program Files\OpenSSH" -ErrorAction SilentlyContinue }
+    Rename-Item -Path "C:\Program Files\OpenSSH-Win64" -NewName "OpenSSH" -Force
+}
+
+Write-Host "==========================================" -ForegroundColor Cyan
+Write-Host "[3/5] Mendaftarkan Service sshd ke Windows..." -ForegroundColor Yellow
+Write-Host "==========================================" -ForegroundColor Cyan
+Set-Location "C:\Program Files\OpenSSH"
+& powershell.exe -ExecutionPolicy Bypass -File ".\install-sshd.ps1"
+
+Write-Host "==========================================" -ForegroundColor Cyan
+Write-Host "[4/5] Mengaktifkan Service & Firewall Port 22..." -ForegroundColor Yellow
+Write-Host "==========================================" -ForegroundColor Cyan
+Set-Service -Name sshd -StartupType 'Automatic'
+Start-Service sshd
+
+# Buka port 22 di firewall
+New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -DisplayName 'OpenSSH Server (sshd)' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -ErrorAction SilentlyContinue
+
+# Tambahkan C:\Program Files\OpenSSH ke System PATH
+$currentPath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+if ($currentPath -notlike "*C:\Program Files\OpenSSH*") {
+    [Environment]::SetEnvironmentVariable("Path", "$currentPath;C:\Program Files\OpenSSH", "Machine")
+}
+
+# Set default shell ke PowerShell saat login via SSH
+if (!(Test-Path "HKLM:\SOFTWARE\OpenSSH")) { New-Item -Path "HKLM:\SOFTWARE\OpenSSH" -Force | Out-Null }
+New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell -Value "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
+
+# Bersihkan file zip installer sementara
+Remove-Item -Recurse -Force $tempDir -ErrorAction SilentlyContinue
+
+Write-Host "==========================================" -ForegroundColor Green
+Get-Service sshd
+Write-Host "OPENSSH BERHASIL AKTIF & RUNNING DI PORT 22! 🚀" -ForegroundColor Green
+Write-Host "==========================================" -ForegroundColor Green
+# ===============================================================
+
+
+----------------------------------------------------------------------
+[LANGKAH 2] CARA MENGAKSES RDP DARI TERMINAL LUAR
+----------------------------------------------------------------------
+Dari laptop kamu (PowerShell / CMD / Terminal Linux), cukup jalankan:
+
+   ssh Administrator@<IP_RDP>
+
+Contoh:
+   ssh Administrator@172.235.251.235
+
+Lalu masukkan password Administrator RDP. Kamu akan langsung masuk ke PowerShell RDP
+tanpa perlu membuka jendela Remote Desktop (MSTSC).
+
+
+----------------------------------------------------------------------
+[LANGKAH 3] PERINTAH PENTING / TROUBLESHOOTING
+----------------------------------------------------------------------
+- Cek status service SSH:
+  Get-Service sshd
+
+- Restart service SSH jika macet:
+  Restart-Service sshd
+
+- Stop service SSH jika ingin dimatikan sementara:
+  Stop-Service sshd
+
+- Cek apakah port 22 sedang listening:
+  netstat -ano | findstr :22
+======================================================================

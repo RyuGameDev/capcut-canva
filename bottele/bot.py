@@ -35,6 +35,9 @@ from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
     CallbackQueryHandler,
+    MessageHandler,
+    filters,
+    ApplicationHandlerStop,
     ContextTypes,
 )
 from telegram.error import BadRequest, NetworkError, TimedOut, RetryAfter
@@ -42,6 +45,7 @@ from telegram.request import HTTPXRequest
 
 from bot_config.settings import BOT_TOKEN, MONGO_URI, MONGO_DB_NAME
 from bot_database.connection import ping_database
+from bot_services.prompt_manager import prompt_manager
 from bot_handlers import (
     start_command,
     switch_engine_callback,
@@ -95,6 +99,25 @@ async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYP
         return
     logger.error("Exception saat memproses update:", exc_info=err)
 
+async def prompt_response_interceptor(update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Interceptor di handler priority group=-1.
+    Menangkap balasan teks user jika user sedang ditunggu input manualnya (OTP atau link reset)
+    oleh proses browser yang sedang aktif.
+    """
+    if not update.effective_user or not update.message or not update.message.text:
+        return
+    user_id = update.effective_user.id
+    if prompt_manager.has_pending(user_id):
+        text = update.message.text.strip()
+        handled = prompt_manager.resolve_prompt(user_id, text)
+        if handled:
+            await update.message.reply_text(
+                "📥 *Input berhasil diterima!* Melanjutkan otomatisasi di browser...",
+                parse_mode="Markdown"
+            )
+            raise ApplicationHandlerStop()
+
 def print_banner():
     print(f"\n{Fore.CYAN}{Style.BRIGHT}" + "═" * 70)
     print("  CAPCUT, CANVA & ALIGHT MOTION SUITE • TELEGRAM BOT EDITION")
@@ -123,7 +146,7 @@ def main():
     else:
         print(f"{Fore.GREEN}[✓] Database MongoDB terhubung dengan sukses!{Style.RESET_ALL}\n")
 
-    # Inisialisasi Bot Application dengan timeout koneksi yang tahan banting
+    # Inisialisasi Bot Application dengan timeout koneksi yang tahan banting & concurrent updates
     request_cfg = HTTPXRequest(
         connection_pool_size=20,
         connect_timeout=30.0,
@@ -131,7 +154,19 @@ def main():
         write_timeout=30.0,
         pool_timeout=30.0,
     )
-    app = ApplicationBuilder().token(BOT_TOKEN).request(request_cfg).build()
+    app = (
+        ApplicationBuilder()
+        .token(BOT_TOKEN)
+        .request(request_cfg)
+        .concurrent_updates(True)
+        .build()
+    )
+
+    # 0. Prompt Interceptor (Priority group=-1 agar dieksekusi sebelum handler percakapan lainnya)
+    app.add_handler(
+        MessageHandler(filters.TEXT & ~filters.COMMAND, prompt_response_interceptor),
+        group=-1
+    )
 
     # 1. Conversation Handlers (Harus didaftarkan sebelum command umum)
     app.add_handler(get_capcut_conversation_handler())

@@ -1,0 +1,123 @@
+======================================================================
+PANDUAN LENGKAP SETUP WINDOWS RDP - CAPCUT & CANVA AUTOMATION BOT
+Developer: ryudev (ryujin)
+======================================================================
+
+Dokumen ini merangkum seluruh langkah setup Windows RDP (10 Pro / Ghost Spectre)
+agar bot berjalan 24/7 tanpa kendala, anti-restart Windows Update, dan lolos
+proteksi anti-fraud CapCut (WebMS Slardar).
+
+----------------------------------------------------------------------
+[LANGKAH 1] ONE-CLICK INSTALLER (POWERSHELL ADMINISTRATOR)
+----------------------------------------------------------------------
+Buka PowerShell di RDP dengan cara:
+Klik kanan tombol Start -> Pilih "Windows PowerShell (Admin)"
+Lalu Copy-Paste seluruh blok script berikut dan tekan Enter:
+
+# ==================== SCRIPT SETUP OTOMATIS ====================
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$tempDir = "C:\SetupTemp"
+New-Item -ItemType Directory -Force -Path $tempDir, "C:\gost" | Out-Null
+Set-Location $tempDir
+
+# 1. Setting Windows Defender (Bypass False Positive GOST)
+Write-Host "[1/5] Menambahkan Pengecualian Windows Defender..." -ForegroundColor Cyan
+Add-MpPreference -ExclusionPath "C:\gost" -ErrorAction SilentlyContinue
+Add-MpPreference -ExclusionProcess "gost.exe" -ErrorAction SilentlyContinue
+
+# 2. Download & Install Google Chrome Resmi (Wajib untuk bypass anti-fraud)
+Write-Host "[2/5] Mendownload & Menginstall Google Chrome 64-bit..." -ForegroundColor Yellow
+$chromeUrl = "https://dl.google.com/chrome/install/latest/chrome_installer.exe"
+$chromePath = "$tempDir\chrome_installer.exe"
+Invoke-WebRequest -Uri $chromeUrl -OutFile $chromePath
+Start-Process -FilePath $chromePath -ArgumentList "/silent /install" -Wait
+Write-Host "[OK] Google Chrome terpasang di C:\Program Files\Google\Chrome!" -ForegroundColor Green
+
+# 3. Download & Install Python 3.11.9 (Auto PATH)
+Write-Host "[3/5] Mendownload & Menginstall Python 3.11.9..." -ForegroundColor Yellow
+$pyUrl = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe"
+$pyPath = "$tempDir\python-installer.exe"
+Invoke-WebRequest -Uri $pyUrl -OutFile $pyPath
+Start-Process -FilePath $pyPath -ArgumentList "/quiet InstallAllUsers=1 PrependPath=1 Include_test=0 Include_pip=1" -Wait
+Write-Host "[OK] Python 3.11 berhasil terpasang dan masuk System PATH!" -ForegroundColor Green
+
+# 4. Download & Setup GOST v2.11.5 (Auto Rename & PATH)
+Write-Host "[4/5] Mendownload & Mengkonfigurasi GOST Proxy..." -ForegroundColor Yellow
+$gostUrl = "https://github.com/ginuerzh/gost/releases/download/v2.11.5/gost-windows-amd64-2.11.5.zip"
+$gostZip = "$tempDir\gost.zip"
+Invoke-WebRequest -Uri $gostUrl -OutFile $gostZip
+Expand-Archive -Path $gostZip -DestinationPath "C:\gost" -Force
+Rename-Item -Path "C:\gost\gost-windows-amd64.exe" -NewName "gost.exe" -Force -ErrorAction SilentlyContinue
+$currentPath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+if ($currentPath -notlike "*C:\gost*") {
+    [Environment]::SetEnvironmentVariable("Path", "$currentPath;C:\gost", "Machine")
+}
+$env:Path += ";C:\gost"
+Write-Host "[OK] GOST siap digunakan di C:\gost\gost.exe!" -ForegroundColor Green
+
+# 5. Matikan Auto-Restart Windows Update Permanen (Anti Reboot 24/7)
+Write-Host "[5/5] Mematikan Auto-Restart Windows Update 24/7..." -ForegroundColor Yellow
+Stop-Service -Name wuauserv -Force -ErrorAction SilentlyContinue
+Set-Service -Name wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
+$regPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU"
+if (!(Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+Set-ItemProperty -Path $regPath -Name "NoAutoRebootWithLoggedOnUsers" -Value 1 -Type DWord
+Set-ItemProperty -Path $regPath -Name "AUOptions" -Value 2 -Type DWord
+Disable-ScheduledTask -TaskPath "\Microsoft\Windows\UpdateOrchestrator\" -TaskName "Reboot" -ErrorAction SilentlyContinue
+Disable-ScheduledTask -TaskPath "\Microsoft\Windows\UpdateOrchestrator\" -TaskName "Reboot_AC" -ErrorAction SilentlyContinue
+Write-Host "[OK] Auto-Restart Windows Update berhasil dinonaktifkan!" -ForegroundColor Green
+
+# Pembersihan
+Remove-Item -Recurse -Force $tempDir -ErrorAction SilentlyContinue
+
+Write-Host "========================================================" -ForegroundColor Green
+Write-Host "SEMUA INSTALASI AWAL RDP SELESAI DENGAN SUKSES! 🚀" -ForegroundColor Green
+Write-Host "========================================================" -ForegroundColor Green
+# ===============================================================
+
+
+----------------------------------------------------------------------
+[LANGKAH 2] MEMINDAHKAN FOLDER PROJECT KE RDP
+----------------------------------------------------------------------
+1. Di laptop/PC kamu, zip folder project bot (`capcut2` atau folder `bottele`).
+2. Di dalam jendela RDP, klik kanan -> Paste -> Extract All.
+3. Pastikan file `.env` sudah ada di dalam folder `bottele\` (berisi BOT_TOKEN, MONGO_URI Atlas, dll).
+
+
+----------------------------------------------------------------------
+[LANGKAH 3] JALANKAN PROXY GOST (JIKA MENGGUNAKAN RESIDENTIAL PROXY)
+----------------------------------------------------------------------
+Buka CMD baru di RDP, lalu jalankan perintah tunnel GOST:
+gost -L socks5://127.0.0.1:1091?udp=true -F socks5://user:pass@host:port
+
+*Tips:* Port 1091 lokal ini bisa diset di pengaturan bot (`/settings`) atau file `.env`.
+
+
+----------------------------------------------------------------------
+[LANGKAH 4] MENJALANKAN BOT
+----------------------------------------------------------------------
+1. Masuk ke folder `bottele\` di RDP.
+2. Klik 2x file `run_bot.bat`.
+3. Pilih Menu:
+   - Ketik [1] (Install / Update Dependencies)
+     Script akan menjalankan `pip install -r requirements.txt`.
+     *CATATAN PENTING:* Jika saat `playwright install chromium` terjadi
+     timeout download, langsung tekan Ctrl + C di keyboard (ketik Y lalu Enter).
+     Hal ini karena bot otomatis menggunakan Google Chrome resmi yang sudah
+     kita install di Langkah 1 (`C:\Program Files\Google\Chrome\Application\chrome.exe`).
+   - Ketik [2] (Jalankan Bot Telegram)
+     Bot langsung aktif melayani order 24/7!
+
+
+----------------------------------------------------------------------
+[RINGKASAN KEUNGGULAN SETUP RDP WINDOWS INI]
+----------------------------------------------------------------------
+1. Bypassed WebMS Slardar:
+   Menggunakan Google Chrome asli dengan engine ANGLE/DirectX fisik dan font
+   DirectWrite asli Windows 10, sehingga tidak akan terdeteksi sebagai SwiftShader
+   atau headless Linux.
+2. Anti Unusual Activity:
+   Sesi checkout CapCut menghasilkan link cashier dengan harga Rp 0 lancar.
+3. 24/7 Uptime:
+   Windows Update auto-reboot dimatikan permanen, RDP tidak akan restart sendiri.
+======================================================================

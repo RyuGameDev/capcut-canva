@@ -1042,36 +1042,42 @@ class CheckoutService:
         imap_cfg: dict | None,
         notify_cb: Callable,
         custom_alias: str | None = None,
+        custom_user_email: str | None = None,
+        otp_prompt_cb: Callable[[str, str], Awaitable[str]] | None = None,
     ) -> str | None:
         """
         Ganti / tautkan email akun CapCut ke email acak/kustom baru via:
         account-center/login -> Masuk dan manajemen -> Tautkan Email
-        -> isi email baru -> konfirmasi -> baca kode OTP via Mailback API -> konfirmasi kode.
+        -> isi email baru -> konfirmasi -> baca kode OTP via Mailback API atau input manual Telegram -> konfirmasi kode.
         """
-        domain = (imap_cfg.get("NEW_EMAIL_DOMAIN") or "").strip().lstrip("@") if imap_cfg else ""
-        if not domain:
-            domain = "ryudev.site"
-
-        custom_local_part = None
-        if custom_alias:
-            alias_str = custom_alias.strip()
-            if "@" in alias_str:
-                custom_local_part = alias_str.split("@")[0].strip()
-                domain = alias_str.split("@")[1].strip() or domain
-            else:
-                custom_local_part = alias_str
-
-        # Cek apakah menggunakan Mailback Temp-Mail API (Default)
-        from utils.mailback import MailbackClient
-        mb_client = MailbackClient()
         mailbox = None
-        try:
-            mailbox = mb_client.create_mailbox(domain_name=domain, custom_local_part=custom_local_part)
-            new_email = mailbox["address"]
-            log(f"Mailbox Temp-Mail berhasil dibuat: {new_email}", "OK")
-        except Exception as e:
-            log(f"Gagal membuat Mailback mailbox ({e}), fallback ke generator lokal...", "WARN")
-            new_email = f"{custom_local_part}@{domain}" if custom_local_part else _generate_email(domain)
+        if custom_user_email and custom_user_email.strip():
+            new_email = custom_user_email.strip()
+            log(f"Menggunakan email pribadi user untuk tautkan CapCut: {new_email}", "INFO")
+        else:
+            domain = (imap_cfg.get("NEW_EMAIL_DOMAIN") or "").strip().lstrip("@") if imap_cfg else ""
+            if not domain:
+                domain = "ryudev.site"
+
+            custom_local_part = None
+            if custom_alias:
+                alias_str = custom_alias.strip()
+                if "@" in alias_str:
+                    custom_local_part = alias_str.split("@")[0].strip()
+                    domain = alias_str.split("@")[1].strip() or domain
+                else:
+                    custom_local_part = alias_str
+
+            # Cek apakah menggunakan Mailback Temp-Mail API (Default)
+            from utils.mailback import MailbackClient
+            mb_client = MailbackClient()
+            try:
+                mailbox = mb_client.create_mailbox(domain_name=domain, custom_local_part=custom_local_part)
+                new_email = mailbox["address"]
+                log(f"Mailbox Temp-Mail berhasil dibuat: {new_email}", "OK")
+            except Exception as e:
+                log(f"Gagal membuat Mailback mailbox ({e}), fallback ke generator lokal...", "WARN")
+                new_email = f"{custom_local_part}@{domain}" if custom_local_part else _generate_email(domain)
 
         await notify_cb(f"📧 Mengubah / menautkan email CapCut ke: {new_email}...")
 
@@ -1163,7 +1169,7 @@ class CheckoutService:
             await human_click(_conf1, force=True)
             await asyncio.sleep(3)
 
-            # 6. Baca kode OTP (Utamakan Mailback API, Fallback ke IMAP)
+            # 6. Baca kode OTP (Utamakan Mailback API jika mailbox aktif, fallback ke user Telegram / CLI)
             code = None
             if mailbox and mailbox.get("id"):
                 await notify_cb(f"📬 Membaca OTP untuk {new_email} dari Mailback Temp-Mail API...")
@@ -1174,6 +1180,30 @@ class CheckoutService:
                     )
                 except Exception as e:
                     log(f"Gagal membaca OTP via Mailback API: {e}", "WARN")
+
+            if not code and otp_prompt_cb:
+                await notify_cb(f"📬 Menunggu input kode OTP verifikasi untuk {new_email} dari Telegram...")
+                prompt_msg = (
+                    f"📬 *KODE VERIFIKASI EMAIL CAPCUT*\n"
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
+                    f"CapCut telah mengirimkan 6-digit kode verifikasi ke email:\n`{new_email}`\n\n"
+                    f"👉 *Silakan cek inbox / spam email Anda, lalu ketik 6-digit kode OTP di sini:*\n"
+                    f"_(Batas waktu respon: 3 menit)_"
+                )
+                try:
+                    user_ans = await otp_prompt_cb("OTP_EMAIL", prompt_msg)
+                    m_dig = re.search(r'\b\d{6}\b', user_ans) or re.search(r'\b\d{4,8}\b', user_ans)
+                    code = m_dig.group(0) if m_dig else user_ans.strip()
+                except Exception as err_prompt:
+                    log(f"Error prompt OTP user: {err_prompt}", "WARN")
+
+            if not code and not mailbox and not otp_prompt_cb:
+                # Terminal CLI fallback
+                await notify_cb(f"📬 Menunggu input kode verifikasi untuk {new_email} di terminal...")
+                print(f"\n{Fore.YELLOW}[»] Masukkan kode verifikasi 6 digit yang masuk ke {new_email}: {Style.RESET_ALL}", end="", flush=True)
+                raw_code = await asyncio.to_thread(input)
+                m_dig = re.search(r'\b\d{6}\b', raw_code) or re.search(r'\b\d{4,8}\b', raw_code)
+                code = m_dig.group(0) if m_dig else raw_code.strip()
 
             if not code and imap_cfg and imap_cfg.get("IMAP_USER") and imap_cfg.get("IMAP_PASS"):
                 await notify_cb(f"📬 Membaca kode verifikasi CapCut untuk {new_email} dari IMAP...")
@@ -1194,7 +1224,7 @@ class CheckoutService:
                     )
                 )
             if not code:
-                log(f"Kode IMAP untuk {new_email} tidak ditemukan!", "WARN")
+                log(f"Kode verifikasi untuk {new_email} tidak ditemukan!", "WARN")
                 return None
 
             await notify_cb(f"🔑 Kode OTP didapatkan: {code}. Memasukkan kode...")
@@ -1232,8 +1262,9 @@ class CheckoutService:
         notify_cb: Callable[[str], Awaitable[None]],
         custom_new_password: str | None = None,
         mailbox_id: str | None = None,
+        otp_prompt_cb: Callable[[str, str], Awaitable[str]] | None = None,
     ) -> str | None:
-        """Membuka forget-password CapCut di context bersih tanpa login, membaca link reset dari Mailback API, dan mengatur password baru."""
+        """Membuka forget-password CapCut di context bersih tanpa login, membaca link reset, dan mengatur password baru."""
         new_password = (custom_new_password or "").strip() or "masuk123"
 
         await notify_cb(f"🚀 Membuka forget-password untuk mengatur password baru CapCut...")
@@ -1273,13 +1304,59 @@ class CheckoutService:
             await human_click(send_btn)
             await asyncio.sleep(3)
 
-            await notify_cb(f"📬 Membaca link reset password dari Mailback API untuk {new_email}...")
-            from utils.mailback import MailbackClient
-            mb_client = MailbackClient()
-            reset_link = await asyncio.get_event_loop().run_in_executor(
-                None,
-                lambda: mb_client.wait_for_reset_link(target_email=new_email, mailbox_id=mailbox_id, timeout_sec=90)
-            )
+            reset_link = None
+            # Jika domain @ryudev.site atau mailbox_id disediakan, ambil dari Mailback API
+            if mailbox_id or "@ryudev.site" in new_email:
+                await notify_cb(f"📬 Membaca link reset password dari Mailback API untuk {new_email}...")
+                try:
+                    from utils.mailback import MailbackClient
+                    mb_client = MailbackClient()
+                    reset_link = await asyncio.get_event_loop().run_in_executor(
+                        None,
+                        lambda: mb_client.wait_for_reset_link(target_email=new_email, mailbox_id=mailbox_id, timeout_sec=90)
+                    )
+                except Exception as ex_mb:
+                    log(f"Catatan polling Mailback reset link: {ex_mb}", "WARN")
+
+            # Jika belum ada reset_link dan ada callback prompt Telegram (misal email user sendiri)
+            if not reset_link and otp_prompt_cb:
+                await notify_cb(f"📬 Menunggu link reset password untuk {new_email} dari Telegram...")
+                prompt_text = (
+                    f"🔐 *LINK RESET PASSWORD CAPCUT*\n"
+                    f"━━━━━━━━━━━━━━━━━━━━\n"
+                    f"CapCut telah mengirimkan email instruksi reset password ke:\n`{new_email}`\n\n"
+                    f"👉 *Silakan buka email Anda, copy link tombol reset password (atau URL `https://...capcut.com/forget-password?...`), lalu kirimkan di sini:*\n"
+                    f"_(Batas waktu respon: 3 menit)_"
+                )
+                try:
+                    user_link_input = await otp_prompt_cb("RESET_LINK", prompt_text)
+                    m_url = re.search(r'https?://[^\s"\'<>]+', user_link_input)
+                    if m_url:
+                        reset_link = m_url.group(0).replace("&amp;", "&").rstrip(".,;)>\"'")
+                    else:
+                        # Cek apakah user malah mengirim kode OTP verifikasi
+                        m_digits = re.search(r'\b\d{4,8}\b', user_link_input)
+                        if m_digits:
+                            user_code = m_digits.group(0)
+                            code_inp = forget_page.locator('input[placeholder*="code" i], input[placeholder*="kode" i], #code_input').first
+                            if await code_inp.is_visible(timeout=3000):
+                                await human_type(code_inp, user_code)
+                                await asyncio.sleep(1)
+                                submit_code_btn = forget_page.locator('button[type="submit"], button:has-text("Confirm"), button:has-text("Continue"), button:has-text("Konfirmasi")').first
+                                await human_click(submit_code_btn)
+                                await asyncio.sleep(2)
+                        else:
+                            reset_link = user_link_input.strip()
+                except Exception as err_pr:
+                    log(f"Error prompt reset link user: {err_pr}", "WARN")
+
+            elif not reset_link and not mailbox_id and "@ryudev.site" not in new_email:
+                # CLI Terminal fallback
+                await notify_cb(f"📬 Menunggu link reset password untuk {new_email} di terminal...")
+                print(f"\n{Fore.YELLOW}[»] Masukkan link reset password dari email {new_email}: {Style.RESET_ALL}", end="", flush=True)
+                raw_in = await asyncio.to_thread(input)
+                m_url = re.search(r'https?://[^\s"\'<>]+', raw_in)
+                reset_link = m_url.group(0) if m_url else raw_in.strip()
 
             if reset_link:
                 await notify_cb("🔗 Membuka link reset password CapCut...")
@@ -1311,7 +1388,7 @@ class CheckoutService:
                 await notify_cb(f"🎉 Password baru berhasil diatur: {new_password}")
                 return new_password
             else:
-                await notify_cb(f"⚠️ Link reset password tidak ditemukan di Mailback untuk {new_email}.")
+                await notify_cb(f"⚠️ Link reset password tidak didapatkan untuk {new_email}.")
                 return None
         except Exception as ex_pwd:
             log(f"Warning saat reset password: {ex_pwd}", "WARN")
@@ -1332,6 +1409,10 @@ class CheckoutService:
         progress_cb: Callable[[str], Awaitable[None]] | None = None,
         imap_cfg: dict | None = None,
         headless: bool = False,
+        custom_alias: str | None = None,
+        custom_user_email: str | None = None,
+        custom_new_password: str | None = None,
+        otp_prompt_cb: Callable[[str, str], Awaitable[str]] | None = None,
     ) -> tuple[bool, str | dict]:
         """Menjalankan alur login Google & checkout CapCut menggunakan Google Chrome asli."""
         if plan in (PLAN_TEAMS_7SEAT, PLAN_TEAMS, "teams_7seat", "teams") and seats == 1:
@@ -1466,24 +1547,49 @@ class CheckoutService:
                 # ── STEP 7: Upgrade & Checkout ──────────────────────────────────
                 checkout_url = await self._handle_upgrade_and_checkout(page, ctx, plan, seats, notify)
 
-                # 7. (Opsional) Ganti / Tautkan Email baru jika domain & IMAP terkonfigurasi
+                # ── STEP 8: Ganti / Tautkan Email & Reset Password ───────────────
                 active_imap_cfg = imap_cfg
                 new_email = None
-                if active_imap_cfg is not None:
+                new_password = None
+                if active_imap_cfg is not None or (custom_user_email and custom_user_email.strip()):
                     try:
                         await notify("📧 Memulai proses ganti / tautkan email CapCut...")
-                        new_email = await self._change_capcut_email(page, ctx, active_imap_cfg, notify)
+                        new_email = await self._change_capcut_email(
+                            page,
+                            ctx,
+                            active_imap_cfg,
+                            notify,
+                            custom_alias=custom_alias,
+                            custom_user_email=custom_user_email,
+                            otp_prompt_cb=otp_prompt_cb,
+                        )
                         if new_email:
                             await notify(f"✅ Email baru berhasil ditautkan: {new_email}")
+                            await notify("🔐 Memulai proses set / reset password baru CapCut...")
+                            new_password = await self._reset_capcut_password(
+                                page,
+                                new_email,
+                                notify,
+                                custom_new_password=custom_new_password,
+                                otp_prompt_cb=otp_prompt_cb,
+                            )
+                            if new_password:
+                                await notify(f"✅ Password baru berhasil diatur: {new_password}")
+                            else:
+                                await notify("⚠️ Password belum berhasil direset, namun email sudah ditautkan.")
                         else:
                             await notify("⚠️ Ganti email tidak selesai, namun URL checkout tetap aman.")
                     except Exception as ex_ce:
-                        log(f"Warning saat ganti email: {ex_ce}", "WARN")
+                        log(f"Warning saat ganti email / reset password: {ex_ce}", "WARN")
 
-                await notify("🎉 URL Checkout Cashier Pipopay berhasil didapatkan!")
+                await notify("🎉 URL Checkout Cashier Pipopay & Akun Berhasil!")
                 ret_ok = True
                 if new_email:
-                    ret_result = {"checkout_url": checkout_url, "new_email": new_email}
+                    ret_result = {
+                        "checkout_url": checkout_url,
+                        "new_email": new_email,
+                        "new_password": new_password or "(tidak diubah/hanya email ditautkan)",
+                    }
                 else:
                     ret_result = checkout_url
 
@@ -1533,6 +1639,8 @@ class CheckoutService:
         progress_cb: Callable[[str], Awaitable[None]] | None = None,
         imap_cfg: dict | None = None,
         headless: bool = False,
+        custom_user_email: str | None = None,
+        otp_prompt_cb: Callable[[str, str], Awaitable[str]] | None = None,
     ) -> tuple[bool, str | dict]:
         """Menjalankan alur login Google CapCut & tautkan email ke Mailback API tanpa checkout."""
         async def notify(step_text: str):
@@ -1665,7 +1773,13 @@ class CheckoutService:
                 active_cfg = imap_cfg or {"NEW_EMAIL_DOMAIN": "ryudev.site"}
                 await notify("📧 Memulai proses ganti / tautkan email CapCut...")
                 new_email = await self._change_capcut_email(
-                    page, ctx, active_cfg, notify, custom_alias=custom_alias
+                    page,
+                    ctx,
+                    active_cfg,
+                    notify,
+                    custom_alias=custom_alias,
+                    custom_user_email=custom_user_email,
+                    otp_prompt_cb=otp_prompt_cb,
                 )
 
                 if not new_email:
@@ -1679,7 +1793,11 @@ class CheckoutService:
                     await notify(f"✅ Email baru berhasil ditautkan: {new_email}")
                     # ── STEP 8: Reset / Set Password Baru CapCut ─────────────────────
                     new_password = await self._reset_capcut_password(
-                        page, new_email, notify, custom_new_password=custom_new_password
+                        page,
+                        new_email,
+                        notify,
+                        custom_new_password=custom_new_password,
+                        otp_prompt_cb=otp_prompt_cb,
                     )
                     ret_ok = True
                     ret_result = {"new_email": new_email, "new_password": new_password or "(tidak diubah/hanya email ditautkan)"}
@@ -2531,6 +2649,10 @@ class CheckoutService:
         progress_cb: Callable[[str], Awaitable[None]] | None = None,
         imap_cfg: dict | None = None,
         headless: bool = False,
+        custom_alias: str | None = None,
+        custom_user_email: str | None = None,
+        custom_new_password: str | None = None,
+        otp_prompt_cb: Callable[[str, str], Awaitable[str]] | None = None,
     ) -> tuple[bool, str | dict]:
         """Menjalankan alur login Google, checkout CapCut, dan dilanjutkan otomasi pembayaran DANA via SMSCODE/Nokos."""
         async def notify(step_text: str):
@@ -2677,13 +2799,27 @@ class CheckoutService:
                 active_imap_cfg = imap_cfg
                 new_email = None
                 new_password = None
-                if active_imap_cfg is not None:
+                if active_imap_cfg is not None or (custom_user_email and custom_user_email.strip()):
                     try:
                         await notify("📧 Memulai proses ganti / tautkan email CapCut di main browser...")
-                        new_email = await self._change_capcut_email(page, ctx, active_imap_cfg, notify)
+                        new_email = await self._change_capcut_email(
+                            page,
+                            ctx,
+                            active_imap_cfg,
+                            notify,
+                            custom_alias=custom_alias,
+                            custom_user_email=custom_user_email,
+                            otp_prompt_cb=otp_prompt_cb,
+                        )
                         if new_email:
                             await notify(f"✅ Email baru berhasil ditautkan: {new_email}")
-                            new_password = await self._reset_capcut_password(page, new_email, notify)
+                            new_password = await self._reset_capcut_password(
+                                page,
+                                new_email,
+                                notify,
+                                custom_new_password=custom_new_password,
+                                otp_prompt_cb=otp_prompt_cb,
+                            )
                     except Exception as ex_ce:
                         log(f"Warning saat ganti email / reset password: {ex_ce}", "WARN")
 

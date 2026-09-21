@@ -715,7 +715,7 @@ class CanvaCheckoutService:
 
                 # ── STEP 18: AUTOPAY DANA NOKOS (JIKA MODE AUTOPAY DIAKTIFKAN) ────
                 if autopay_dana and dana_page_obj:
-                    await notify("Memulai alur AUTOPAY DANA otomatis via SMSCode/Nokos...", status="STEP")
+                    await notify("Memulai alur AUTOPAY DANA otomatis via Virtual Number / Nokos...", status="STEP")
                     dana_ok = await self.process_dana_checkout_flow(
                         page=dana_page_obj,
                         notify_cb=notify,
@@ -1348,7 +1348,7 @@ class CanvaCheckoutService:
             sep,
             f"WAKTU        : {now_str}",
             f"DEVELOPER    : ryudev (ryujin)",
-            f"JENIS        : AUTOPAY DANA SUCCESS (NOKOS/SMSCODE)",
+            f"JENIS        : AUTOPAY DANA SUCCESS (VIRTUAL NUMBER / NOKOS)",
             f"AKUN / LABEL : {email_or_label}",
         ]
         if tempmail_url:
